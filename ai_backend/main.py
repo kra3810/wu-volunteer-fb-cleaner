@@ -36,7 +36,15 @@ logger = logging.getLogger(__name__)
 
 @app.on_event("startup")
 async def synthetic_provider_checks():
-    if os.getenv("WU_AI_SELF_TEST")=="1":
+    if os.getenv("WU_AI_SELF_TEST")=="2":
+        try:
+            until=int(os.getenv("WU_AI_DIAGNOSTIC_UNTIL","0"))
+        except ValueError:
+            until=0
+        if time.time()<until:
+            from .selftest import diagnose_gemini
+            await diagnose_gemini()
+    elif os.getenv("WU_AI_SELF_TEST")=="1":
         from .selftest import run_checks
         await run_checks()
 
