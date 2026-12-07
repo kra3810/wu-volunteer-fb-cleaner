@@ -335,14 +335,17 @@ def native_intent(message,data):
     if not data or any(x in message for x in ("เปรียบเทียบ","ทำไม","สาเหตุ","แก้ไข","ลบ","ยกเลิก","ไม่ต้อง","ห้าม","ยกเว้น","และ","หรือ")):return None
     kinds=[k for words,k in [(("มาแทน","ทำแทน","ส่งแทน","คนแทน"),"substitutes"),(("รายชื่อตกหล่น","ชื่อหาย","แจ้งตกหล่น"),"missings"),(("ไม่ส่งรูป","ไม่มีรูป","ขาดรูป"),"withoutImage"),(("หลายด้าน","หลายประเภท","หลายหมวด"),"multiCategories")] if any(w in message for w in words)]
     if len(kinds)==1:
+        opening=any(x in message for x in ("ใคร","ขอดู","พาไปดู","พาไปที่","แสดง","เปิดดู","เปิดหลักฐาน","ดูคน","ดูรายการ"))
+        counting=any(x in message for x in ("กี่","จำนวน","เท่าไหร่","เท่าไร"))
+        if any(x in message for x in ("วิเคราะห์","อธิบาย","เพราะ","เหตุผล","ต้นฉบับ","รายละเอียด")) or not (opening or counting or any(x in message for x in ("ตรวจ","เช็ค","เช็ก","มีไหม","มีมั้ย","บ้างไหม"))):return None
         k=kinds[0]
         result=observation_result(data,k)
         if "error" in result:return {"answer":result["error"],"tools":["inspect_observations"]}
         n=result["counts"][OBSERVATION_LABELS[k]]
         answer=f'พบรายการที่ระบบตรวจพบว่าอาจ{OBSERVATION_LABELS[k]} {n} รายการ' if n else f'ไม่พบรายการ{OBSERVATION_LABELS[k]}ตามกฎตรวจของเว็บไซต์'
         if n:answer+="\nเป็นข้อสังเกตจากข้อความ/หลักฐาน ไม่ใช่ข้อยืนยัน"
-        action={"kind":"observations","filter":k} if n and any(x in message for x in ("ใคร","ขอดู","แสดง","เปิดดู","รายการ","เช็ค","เช็ก","ตรวจ")) else None
-        return {"answer":answer,"tools":["inspect_observations"],"action":action}
+        action={"kind":"observations","filter":k} if n and opening else None
+        return {"answer":answer,"tools":["inspect_observations"]+(["open_observation_evidence"] if action else []),"action":action}
     if any(x in message for x in ("ครบถ้วน","ความถูกต้องของรายชื่อ","ตรวจรายชื่อ","ตรวจทั้งหมด")) and not kinds:
         return {"answer":audit_text(data),"tools":["audit_roster"]}
     return None
@@ -473,7 +476,7 @@ async def run_agent(message,data,history,*,allow_external=False):
         active_model=target.model
         async with AsyncOpenAI(api_key=target.api_key,base_url=target.base_url,timeout=22,max_retries=0) as client:
             agent=Agent(name="WU AI Assistant",model=OpenAIChatCompletionsModel(model=active_model,openai_client=client),
-                instructions=("คุณคือ WU AI ผู้ช่วยตรวจงาน ใช้ get_system_guide เมื่อตอบเกี่ยวกับกลไกและวิธีใช้งานเว็บไซต์ ตรวจความครบถ้วนรายชื่อใช้ audit_roster ไม่ใช่แค่สรุปจำนวน ตรวจคนมาแทน รายชื่อตกหล่น รูปภาพ และคะแนนหลายด้านใช้ inspect_observations ถ้าถามว่าใครบ้างใช้ open_observation_evidence เพื่อเปิดหลักฐานในเว็บ ไม่แต่งชื่อ ไม่ยืนยันการทำแทนจากคำสำคัญเพียงอย่างเดียว ตอบภาษาไทยตรงคำถาม กระชับ ใช้ข้อมูลจากเครื่องมือเท่านั้น ไม่แต่งตัวเลข แยก active (แถวไม่ซ่อนและไม่ซ้ำ), total (แถวรวมที่ตารางรองรับ), active_students_per_file (คนรหัสถูกต้องไม่ซ้ำในรายการใช้งาน) ห้ามนำจำนวนแถวมาตอบจำนวนคน ห้ามรวมจำนวนนักศึกษาข้ามไฟล์เป็นคนไม่ซ้ำ "
+                instructions=("คุณคือ WU AI ผู้ช่วยตรวจงาน ใช้ get_system_guide เมื่อตอบเกี่ยวกับกลไกและวิธีใช้งานเว็บไซต์ ตรวจความครบถ้วนรายชื่อใช้ audit_roster ไม่ใช่แค่สรุปจำนวน ตรวจคนมาแทน รายชื่อตกหล่น รูปภาพ และคะแนนหลายด้านใช้ inspect_observations ถ้าถามว่าใครบ้าง หรือสั่งพาไปดู เปิดดู แสดงหลักฐานของข้อสังเกต ให้ใช้ open_observation_evidence ไม่ใช่เพียง inspect_observations เพื่อเปิดหลักฐานในเว็บ ไม่แต่งชื่อ ไม่ยืนยันการทำแทนจากคำสำคัญเพียงอย่างเดียว ตอบภาษาไทยตรงคำถาม กระชับ ใช้ข้อมูลจากเครื่องมือเท่านั้น ไม่แต่งตัวเลข แยก active (แถวไม่ซ่อนและไม่ซ้ำ), total (แถวรวมที่ตารางรองรับ), active_students_per_file (คนรหัสถูกต้องไม่ซ้ำในรายการใช้งาน) ห้ามนำจำนวนแถวมาตอบจำนวนคน ห้ามรวมจำนวนนักศึกษาข้ามไฟล์เป็นคนไม่ซ้ำ "
                     "แยกคำสั่งให้แสดงข้อมูลออกจากคำถามนับจำนวน: ขอดู แสดง เปิดดู กรอง ให้เรียก request_table_view; "
                     "เลขลำดับซ้ำไม่ใช่นักศึกษาส่งซ้ำ ต้องใช้ check_sequences ตรวจเลขที่ซ้ำ และ request_table_view ด้วย sequence_duplicate เท่านั้น ห้ามใช้ duplicate แทน. คำสั่งดูทีม/ลำดับ/คะแนน/ไลก์/สายที่มีตัวเลขเฉพาะให้ใช้ request_number_view. search_records รองรับหลายเงื่อนไขแบบ AND และตัวกรองสถานะหนึ่งกลุ่ม ห้ามละทิ้งเงื่อนไข หากต้องใช้ OR หรือเงื่อนไขที่ไม่รองรับ ให้แจ้งข้อจำกัดหรือถามเพื่อให้ชัดเจน. "
                     "หากผู้ใช้ขอค้นหา/แสดงข้อมูลด้วยข้อความหรือหลายเงื่อนไข ให้ใช้ search_records โดยแปลงเป็นคำค้นที่รองรับ ห้ามลดเงื่อนไขเหลือบางส่วน หากผู้ใช้ถามจำนวนอย่างเดียว ใช้เครื่องมือสถิติ ไม่ปรับตารางโดยพลการ. "
