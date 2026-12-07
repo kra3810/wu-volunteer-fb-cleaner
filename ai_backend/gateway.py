@@ -7,7 +7,7 @@ import re
 import time
 import threading
 import logging
-from .model_failover import try_models, _retry_after
+from .model_failover import model_chain, _retry_after, _remaining, _remember_quota, AllModelsRateLimited
 
 log = logging.getLogger(__name__)
 _lock = threading.Lock()
@@ -50,6 +50,9 @@ def chat_configured(allow_external=False):
     return bool(_env("GEMINI_API_KEY") or (allow_external and external_targets()))
 
 def _retryable(exc):
+    # Only provider/API errors, never arbitrary local validation errors.
+    if type(exc).__name__ in ("BadRequestError", "NotFoundError") and getattr(exc,"status_code",None) in (400,404):
+        return True
     return getattr(exc, "status_code", None) in (408, 429, 500, 502, 503, 504) or isinstance(exc, TimeoutError) or type(exc).__name__ in ("APITimeoutError", "APIConnectionError", "AllModelsRateLimited")
 
 class GatewayUnavailable(Exception):
@@ -66,23 +69,40 @@ async def route_chat(primary, invoke, *, allow_external=False):
     last = None
     external = external_targets() if allow_external else []
     gemini_key = _env("GEMINI_API_KEY")
+    deadline = time.monotonic() + 40
     if gemini_key:
         attempted.append("gemini")
-        async def gemini(model):
-            return await invoke(Target("gemini", model, GEMINI_URL, gemini_key))
-        try:
-            # Preserve existing Gemini-only behavior if no alternatives were authorized.
-            if external:
-                async with asyncio.timeout(24):
-                    result, model, backup = await try_models(primary, gemini)
-            else:
-                result, model, backup = await try_models(primary, gemini)
-            return result, "gemini", model, backup
-        except Exception as exc:
-            if not external or not _retryable(exc):
-                raise
-            last = exc
-    deadline = time.monotonic() + 18
+        chain = model_chain(primary)
+        gemini_deadline = min(deadline, time.monotonic() + (24 if external else 40))
+        for model in chain:
+            key = ("gemini", model)
+            with _lock:
+                cooling = _cooldowns.get(key, 0) > time.monotonic()
+            if cooling or _remaining(model):
+                continue
+            remaining = gemini_deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                async with asyncio.timeout(min(13, remaining)):
+                    result = await invoke(Target("gemini",model,GEMINI_URL,gemini_key))
+                return result,"gemini",model,model!=primary
+            except Exception as exc:
+                if not _retryable(exc):
+                    raise
+                last = exc
+                status = getattr(exc,"status_code",None)
+                if status == 429:
+                    _remember_quota(model,exc)
+                else:
+                    delay = 120 if status in (400,404) else 30
+                    with _lock:
+                        _cooldowns[key] = time.monotonic() + delay
+                    log.warning("Gemini model %s unavailable (%s); trying alternative",model,status or type(exc).__name__)
+        if last is None:
+            last = AllModelsRateLimited("All configured Gemini models cooling down")
+        if not external:
+            raise last
     for target in external:
         key = (target.provider, target.model)
         with _lock:
