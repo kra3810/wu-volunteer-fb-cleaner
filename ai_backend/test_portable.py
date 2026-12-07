@@ -29,3 +29,9 @@ class PortableTests(unittest.TestCase):
         for value in ['{"calls":[{"name":"delete","arguments":{}}]}','{"calls":[{"name":"safe","arguments":{"x":"1"}}]}','{"calls":[{"name":"safe","arguments":{"x":1,"extra":true}}]}','{"calls":[],"answer":"invented"}']:
             with self.assertRaises(ProtocolError):
                 parse_plan(value,{"safe":safe})
+
+    def test_diagnostics_never_return_provider_body(self):
+        from .gateway import safe_error_reason
+        error=SimpleNamespace(body={"error":{"message":"invalid auth key SECRET_VALUE"}})
+        self.assertEqual(safe_error_reason(error),"invalid_key")
+        self.assertEqual(safe_error_reason(SimpleNamespace(body={"message":"SECRET_VALUE"})),"unclassified")
