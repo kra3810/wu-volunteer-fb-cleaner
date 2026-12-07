@@ -74,6 +74,34 @@ class GatewayTests(unittest.TestCase):
             asyncio.run(route_chat("gemini-primary",invoke,allow_external=True))
         self.assertEqual(calls,["gemini"])
 
+    def test_provider_bad_request_switches_model(self):
+        from openai import BadRequestError
+        import httpx
+        calls=[]
+        async def invoke(t):
+            calls.append(t.model)
+            if t.model=="gemini-primary":
+                raise BadRequestError("unsupported model request",response=httpx.Response(400,request=httpx.Request("POST","https://example.invalid")),body=None)
+            return "ok"
+        r=asyncio.run(route_chat("gemini-primary",invoke))
+        self.assertEqual(r,("ok","gemini","gemini-backup",True))
+        self.assertEqual(calls,["gemini-primary","gemini-backup"])
+        calls.clear()
+        asyncio.run(route_chat("gemini-primary",invoke))
+        self.assertEqual(calls,["gemini-backup"])
+
+    def test_timeout_switches_model(self):
+        async def invoke(t):
+            if t.model=="gemini-primary":raise TimeoutError()
+            return "ok"
+        self.assertEqual(asyncio.run(route_chat("gemini-primary",invoke))[2],"gemini-backup")
+
+    def test_service_error_switches_model(self):
+        async def invoke(t):
+            if t.model=="gemini-primary":raise Unavailable()
+            return "ok"
+        self.assertEqual(asyncio.run(route_chat("gemini-primary",invoke))[2],"gemini-backup")
+
     def test_all_exhausted(self):
         async def invoke(t):raise Quota()
         with self.assertRaises(GatewayUnavailable) as ctx:
