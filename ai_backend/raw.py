@@ -176,7 +176,7 @@ async def analyze_raw(payload):
         async def analyze_with_model(model_name):
             return await client.chat.completions.create(model=model_name,
                 messages=[{"role":"system","content":instruction},{"role":"user","content":json.dumps(data,ensure_ascii=False)}],max_tokens=2400)
-        response, selected_model, used_backup = await try_models(primary, analyze_with_model)
+        response, selected_model, used_backup = await try_models(primary, analyze_with_model, retry_transient=True, attempt_seconds=12)
     answer=response.choices[0].message.content
     if not answer or not answer.strip():raise ValueError("empty model response")
     allowed={t.ref for t in payload.threads}
