@@ -29,3 +29,45 @@ async def run_checks():
         except Exception as e:
             log.warning("WU synthetic tool check provider=%s model=%s result=FAIL type=%s status=%s reason=%s",t.provider,t.model,type(e).__name__,getattr(e,"status_code",None),safe_error_reason(e))
     await asyncio.gather(*(check(t) for t in targets))
+
+async def diagnose_gemini():
+    """Bounded synthetic request: report only fixed safe error categories."""
+    import httpx
+    import re
+    key=os.getenv("GEMINI_API_KEY","").strip()
+    if not key:
+        log.warning("WU Gemini probe: missing_key")
+        return
+    def reason(body):
+        raw=str(body).lower()
+        for needles,label in [
+            (("user location is not supported","location is not supported","unsupported country","unsupported region"),"location_not_supported"),
+            (("api_key_invalid","api key not valid","invalid api key","api key expired"),"invalid_key"),
+            (("api_key_service_blocked","api_key_http_referrer_blocked","api_key_ip_address_blocked","permission_denied"),"key_restricted"),
+            (("billing","paid tier","free tier is not available"),"billing_or_tier"),
+            (("not found","not supported for generatecontent","model_not_found"),"model_unavailable"),
+            (("resource_exhausted","quota","rate limit"),"quota"),
+            (("invalid_argument","invalid json payload","invalid argument"),"invalid_request"),
+            (("failed_precondition",),"failed_precondition_other"),
+        ]:
+            if any(n in raw for n in needles): return label
+        return "unclassified"
+    models=list(dict.fromkeys([os.getenv("WU_AI_AGENT_MODEL") or "gemini-3.5-flash", os.getenv("WU_AI_MODEL") or "gemini-3.5-flash-lite", "gemini-3.5-flash-lite"]))[:3]
+    async with httpx.AsyncClient(timeout=12) as client:
+        async def check(model,kind):
+            if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,100}",model):
+                log.warning("WU Gemini probe: invalid_model_setting")
+                return
+            try:
+                if kind=="native":
+                    r=await client.post("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",
+                        headers={"x-goog-api-key":key},json={"contents":[{"parts":[{"text":"Reply OK"}]}],"generationConfig":{"maxOutputTokens":128}})
+                else:
+                    r=await client.post(GEMINI_URL+"chat/completions",headers={"Authorization":"Bearer "+key},
+                        json={"model":model,"messages":[{"role":"user","content":"Reply OK"}],"max_tokens":128})
+                try: body=r.json()
+                except ValueError: body={}
+                log.warning("WU Gemini probe model=%s endpoint=%s HTTP=%s reason=%s",model,kind,r.status_code,"ok" if r.is_success else reason(body))
+            except Exception as e:
+                log.warning("WU Gemini probe model=%s endpoint=%s transport=%s",model,kind,type(e).__name__)
+        await asyncio.gather(*(check(m,k) for m in models for k in ("native","compat")))
