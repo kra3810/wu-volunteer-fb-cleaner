@@ -34,6 +34,13 @@ app.add_middleware(
 )
 logger = logging.getLogger(__name__)
 
+@app.on_event("startup")
+async def synthetic_provider_checks():
+    if os.getenv("WU_AI_SELF_TEST")=="1":
+        from .selftest import run_checks
+        await run_checks()
+
+
 def gemini_quota_diagnostics(exc):
     """Read only quota identifiers, limits and models; never log provider body."""
     body = getattr(exc, "body", None)
