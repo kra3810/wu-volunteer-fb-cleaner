@@ -12,6 +12,7 @@ from .model_failover import model_chain, _retry_after, _remaining, _remember_quo
 log = logging.getLogger(__name__)
 _lock = threading.Lock()
 _cooldowns = {}
+_last_success = {}
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 @dataclass(frozen=True)
@@ -73,7 +74,7 @@ async def route_chat(primary, invoke, *, allow_external=False):
     if gemini_key:
         attempted.append("gemini")
         chain = model_chain(primary)
-        gemini_deadline = min(deadline, time.monotonic() + (24 if external else 40))
+        gemini_deadline = min(deadline, time.monotonic() + (20 if external else 40))
         for model in chain:
             key = ("gemini", model)
             with _lock:
@@ -84,7 +85,7 @@ async def route_chat(primary, invoke, *, allow_external=False):
             if remaining <= 0:
                 break
             try:
-                async with asyncio.timeout(min(13, remaining)):
+                async with asyncio.timeout(min(16, remaining)):
                     result = await invoke(Target("gemini",model,GEMINI_URL,gemini_key))
                 return result,"gemini",model,model!=primary
             except Exception as exc:
@@ -95,7 +96,7 @@ async def route_chat(primary, invoke, *, allow_external=False):
                 if status == 429:
                     _remember_quota(model,exc)
                 else:
-                    delay = 120 if status in (400,404) else 30
+                    delay = 300 if status in (400,401,402,403,404) else 90
                     with _lock:
                         _cooldowns[key] = time.monotonic() + delay
                     log.warning("Gemini model %s unavailable (%s); trying alternative",model,status or type(exc).__name__)
@@ -103,6 +104,10 @@ async def route_chat(primary, invoke, *, allow_external=False):
             last = AllModelsRateLimited("All configured Gemini models cooling down")
         if not external:
             raise last
+    with _lock:
+        preferred=_last_success.get("external")
+    if preferred:
+        external.sort(key=lambda t: (t.provider,t.model)!=preferred)
     for target in external:
         key = (target.provider, target.model)
         with _lock:
@@ -114,8 +119,10 @@ async def route_chat(primary, invoke, *, allow_external=False):
             break
         attempted.append(target.provider)
         try:
-            async with asyncio.timeout(min(12, remaining)):
+            async with asyncio.timeout(min(18, remaining)):
                 result = await invoke(target)
+            with _lock:
+                _last_success["external"]=(target.provider,target.model)
             return result, target.provider, target.model, bool(gemini_key or len(attempted)>1)
         except Exception as exc:
             last = exc
@@ -125,9 +132,10 @@ async def route_chat(primary, invoke, *, allow_external=False):
             delay = _retry_after(exc) if getattr(exc, "status_code", None)==429 else 30
             with _lock:
                 _cooldowns[key] = time.monotonic() + delay
-            log.warning("Provider %s unavailable; cooldown %ss", target.provider, delay)
+            log.warning("Provider %s unavailable (%s; HTTP %s); cooldown %ss", target.provider, type(exc).__name__, getattr(exc,"status_code",None), delay)
     raise GatewayUnavailable(attempted,last)
 
 def reset_cooldowns():
     with _lock:
         _cooldowns.clear()
+        _last_success.clear()
