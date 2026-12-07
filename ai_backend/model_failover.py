@@ -93,26 +93,37 @@ def _remember_quota(model: str, error: Exception) -> None:
     log.warning("Gemini quota HTTP 429 on model %s; trying fallback; cooldown %ss", model, seconds)
 
 
-async def try_models(primary: str, invoke, *, env_var: str = "WU_AI_FALLBACK_MODELS"):
+async def try_models(primary: str, invoke, *, env_var: str = "WU_AI_FALLBACK_MODELS", retry_transient: bool = False, attempt_seconds: float = 12):
     """Call invoke(model) until success or a non-quota error.
 
     A quota-denied model is skipped for a bounded period. Never switch on
-    HTTP 400/401/403/404/500/503 or arbitrary exceptions.
+    HTTP 400/401/403/404 or arbitrary exceptions. Transient retry is opt-in.
     Returns (result, model_used, used_backup).
     """
     chain = model_chain(primary, env_var=env_var)
     quota_error = None
+    transient_error = None
     for model in chain:
         if _remaining(model):
             continue
         try:
-            result = await invoke(model)
+            if retry_transient:
+                async with asyncio.timeout(attempt_seconds):
+                    result = await invoke(model)
+            else:
+                result = await invoke(model)
             return result, model, model != primary
         except Exception as exc:
-            if not is_quota_error(exc):
+            if is_quota_error(exc):
+                _remember_quota(model, exc)
+                quota_error = exc
+            elif retry_transient and (getattr(exc,"status_code",None) in (408,500,502,503,504) or isinstance(exc,TimeoutError) or type(exc).__name__ in ("APITimeoutError","APIConnectionError")):
+                transient_error=exc
+                log.warning("Gemini evidence model %s unavailable (%s); trying next approved Gemini model",model,type(exc).__name__)
+            else:
                 raise
-            _remember_quota(model, exc)
-            quota_error = exc
+    if transient_error is not None:
+        raise transient_error
     if quota_error is not None:
         raise quota_error
     raise AllModelsRateLimited("All configured Gemini models are in quota cooldown")
