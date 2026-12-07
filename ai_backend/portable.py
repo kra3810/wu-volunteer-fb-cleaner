@@ -48,6 +48,7 @@ async def run_portable(client, model, instructions, tools, message, history, *, 
     common = {"model":model, "max_tokens":1800}
     if provider=="groq" and model.startswith("openai/gpt-oss"):
         common["reasoning_effort"]="low"
+        common["max_completion_tokens"]=common.pop("max_tokens")
     async def complete(messages):
         response = await client.chat.completions.create(**common, messages=messages)
         if not response.choices:
