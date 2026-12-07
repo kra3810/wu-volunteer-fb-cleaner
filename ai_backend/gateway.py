@@ -50,6 +50,23 @@ def available_providers():
 def chat_configured(allow_external=False):
     return bool(_env("GEMINI_API_KEY") or (allow_external and external_targets()))
 
+def safe_error_reason(exc):
+    """Classify known provider errors without logging any raw response text."""
+    body=getattr(exc,"body",None)
+    # Inspect locally; return only fixed, non-sensitive labels.
+    raw=str(body or "").lower()
+    for needles,label in [
+        (("api_key_invalid","invalid api key","invalid auth key","incorrect api key","invalid_api_key"),"invalid_key"),
+        (("api_key_service_blocked","access_token_type_unsupported","permission_denied"),"key_permission"),
+        (("model_not_found","model_decommissioned","model is not supported"),"model_unavailable"),
+        (("max_tokens","max_completion_tokens","maxoutputtokens"),"token_parameter"),
+        (("reasoning_effort","thinking_level"),"reasoning_parameter"),
+        (("invalid json payload","invalid argument","invalid_request_error"),"invalid_request"),
+        (("insufficient credit","insufficient_quota","credit limit"),"credit_or_quota"),
+    ]:
+        if any(x in raw for x in needles):return label
+    return "unclassified"
+
 def _retryable(exc):
     # Only provider/API errors, never arbitrary local validation errors.
     if type(exc).__name__ in ("BadRequestError", "NotFoundError") and getattr(exc,"status_code",None) in (400,404):
@@ -70,11 +87,11 @@ async def route_chat(primary, invoke, *, allow_external=False):
     last = None
     external = external_targets() if allow_external else []
     gemini_key = _env("GEMINI_API_KEY")
-    deadline = time.monotonic() + 40
+    deadline = time.monotonic() + (50 if external else 40)
     if gemini_key:
         attempted.append("gemini")
         chain = model_chain(primary)
-        gemini_deadline = min(deadline, time.monotonic() + (20 if external else 40))
+        gemini_deadline = min(deadline, time.monotonic() + (15 if external else 40))
         for model in chain:
             key = ("gemini", model)
             with _lock:
@@ -99,7 +116,7 @@ async def route_chat(primary, invoke, *, allow_external=False):
                     delay = 300 if status in (400,401,402,403,404) else 90
                     with _lock:
                         _cooldowns[key] = time.monotonic() + delay
-                    log.warning("Gemini model %s unavailable (%s); trying alternative",model,status or type(exc).__name__)
+                    log.warning("Gemini model %s unavailable (%s; reason=%s); trying alternative",model,status or type(exc).__name__,safe_error_reason(exc))
         if last is None:
             last = AllModelsRateLimited("All configured Gemini models cooling down")
         if not external:
@@ -119,7 +136,7 @@ async def route_chat(primary, invoke, *, allow_external=False):
             break
         attempted.append(target.provider)
         try:
-            async with asyncio.timeout(min(18, remaining)):
+            async with asyncio.timeout(min(32, remaining)):
                 result = await invoke(target)
             with _lock:
                 _last_success["external"]=(target.provider,target.model)
@@ -129,10 +146,10 @@ async def route_chat(primary, invoke, *, allow_external=False):
             # Never silently retry arbitrary application errors or bad tool input.
             if not _retryable(exc):
                 raise
-            delay = _retry_after(exc) if getattr(exc, "status_code", None)==429 else 30
+            delay = _retry_after(exc) if getattr(exc, "status_code", None)==429 else 300 if getattr(exc,"status_code",None) in (400,401,402,403,404) else 60
             with _lock:
                 _cooldowns[key] = time.monotonic() + delay
-            log.warning("Provider %s unavailable (%s; HTTP %s); cooldown %ss", target.provider, type(exc).__name__, getattr(exc,"status_code",None), delay)
+            log.warning("Provider %s unavailable (%s; HTTP %s; reason=%s); cooldown %ss", target.provider, type(exc).__name__, getattr(exc,"status_code",None), safe_error_reason(exc), delay)
     raise GatewayUnavailable(attempted,last)
 
 def reset_cooldowns():
