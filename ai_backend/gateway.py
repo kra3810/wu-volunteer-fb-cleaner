@@ -52,6 +52,7 @@ def chat_configured(allow_external=False):
 
 def safe_error_reason(exc):
     """Classify known provider errors without logging any raw response text."""
+    if type(exc).__name__=="ProtocolError":return "invalid_tool_plan_or_response"
     body=getattr(exc,"body",None)
     # Inspect locally; return only fixed, non-sensitive labels.
     raw=str(body or "").lower()
@@ -91,7 +92,7 @@ async def route_chat(primary, invoke, *, allow_external=False):
     if gemini_key:
         attempted.append("gemini")
         chain = model_chain(primary)
-        gemini_deadline = min(deadline, time.monotonic() + (15 if external else 40))
+        gemini_deadline = min(deadline, time.monotonic() + (24 if external else 40))
         for model in chain:
             key = ("gemini", model)
             with _lock:
@@ -102,7 +103,7 @@ async def route_chat(primary, invoke, *, allow_external=False):
             if remaining <= 0:
                 break
             try:
-                async with asyncio.timeout(min(16, remaining)):
+                async with asyncio.timeout(min(24, remaining)):
                     result = await invoke(Target("gemini",model,GEMINI_URL,gemini_key))
                 return result,"gemini",model,model!=primary
             except Exception as exc:
@@ -116,7 +117,7 @@ async def route_chat(primary, invoke, *, allow_external=False):
                     delay = 300 if status in (400,401,402,403,404) else 90
                     with _lock:
                         _cooldowns[key] = time.monotonic() + delay
-                    log.warning("Gemini model %s unavailable (%s; reason=%s); trying alternative",model,status or type(exc).__name__,safe_error_reason(exc))
+                    log.warning("Gemini model %s unavailable (%s; reason=%s); trying alternative",model,(type(exc).__name__ if type(exc).__name__=="ProtocolError" else status or type(exc).__name__),safe_error_reason(exc))
         if last is None:
             last = AllModelsRateLimited("All configured Gemini models cooling down")
         if not external:
