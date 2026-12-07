@@ -6,7 +6,7 @@ import logging
 import os
 from agents import function_tool
 from openai import AsyncOpenAI
-from .gateway import Target, GEMINI_URL, external_targets
+from .gateway import Target, GEMINI_URL, external_targets, safe_error_reason
 from .model_failover import model_chain
 from .portable import run_portable
 
@@ -27,5 +27,5 @@ async def run_checks():
                 ok="count_test_rows" in r["tools"] and "7" in r["answer"]
                 log.info("WU synthetic tool check provider=%s model=%s result=%s",t.provider,t.model,"PASS" if ok else "FAIL")
         except Exception as e:
-            log.warning("WU synthetic tool check provider=%s model=%s result=FAIL type=%s status=%s",t.provider,t.model,type(e).__name__,getattr(e,"status_code",None))
+            log.warning("WU synthetic tool check provider=%s model=%s result=FAIL type=%s status=%s reason=%s",t.provider,t.model,type(e).__name__,getattr(e,"status_code",None),safe_error_reason(e))
     await asyncio.gather(*(check(t) for t in targets))
