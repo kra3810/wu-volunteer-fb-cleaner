@@ -1,0 +1,113 @@
+"""Opt-in, bounded provider routing for regular chat only. Raw analysis stays on Gemini."""
+from __future__ import annotations
+import asyncio
+from dataclasses import dataclass, field
+import os
+import re
+import time
+import threading
+import logging
+from .model_failover import try_models, _retry_after
+
+log = logging.getLogger(__name__)
+_lock = threading.Lock()
+_cooldowns = {}
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+@dataclass(frozen=True)
+class Target:
+    provider: str
+    model: str
+    base_url: str
+    api_key: str = field(repr=False)
+
+def _env(key):
+    return os.getenv(key, "").strip()
+
+def external_targets():
+    """Only explicitly opted-in accounts with configured models are eligible.
+    Plan limits must be enforced by the provider account; this is not a billing API.
+    """
+    if _env("WU_AI_FREE_PROVIDER_OPT_IN") != "1":
+        return []
+    candidates = {}
+    groq, model = _env("GROQ_API_KEY"), _env("WU_AI_GROQ_MODEL")
+    if groq and model:
+        candidates["groq"] = Target("groq", model, "https://api.groq.com/openai/v1", groq)
+    router, model = _env("OPENROUTER_API_KEY"), _env("WU_AI_OPENROUTER_MODEL")
+    if router and (model.endswith(":free") or model == "openrouter/free"):
+        candidates["openrouter"] = Target("openrouter", model, "https://openrouter.ai/api/v1", router)
+    cf, account, model = _env("CLOUDFLARE_AI_TOKEN"), _env("CLOUDFLARE_ACCOUNT_ID"), _env("WU_AI_CLOUDFLARE_MODEL")
+    if cf and re.fullmatch(r"[a-fA-F0-9]{32}", account) and model.startswith("@cf/"):
+        candidates["cloudflare"] = Target("cloudflare", model, f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1", cf)
+    order = _env("WU_AI_PROVIDER_ORDER") or "groq,openrouter,cloudflare"
+    return [candidates[p] for p in dict.fromkeys(x.strip() for x in order.split(",")) if p in candidates]
+
+def available_providers():
+    return (["gemini"] if _env("GEMINI_API_KEY") else []) + [x.provider for x in external_targets()]
+
+def chat_configured(allow_external=False):
+    return bool(_env("GEMINI_API_KEY") or (allow_external and external_targets()))
+
+def _retryable(exc):
+    return getattr(exc, "status_code", None) in (408, 429, 500, 502, 503, 504) or isinstance(exc, TimeoutError) or type(exc).__name__ in ("APITimeoutError", "APIConnectionError", "AllModelsRateLimited")
+
+class GatewayUnavailable(Exception):
+    status_code = 503
+    def __init__(self, attempted, last=None):
+        super().__init__("Configured providers unavailable")
+        self.attempted = tuple(attempted)
+        if getattr(last, "status_code", None) == 429:
+            self.status_code = 429
+
+async def route_chat(primary, invoke, *, allow_external=False):
+    """Invoke fresh, request-scoped agent per attempt. No concurrent races or raw payloads."""
+    attempted = []
+    last = None
+    external = external_targets() if allow_external else []
+    gemini_key = _env("GEMINI_API_KEY")
+    if gemini_key:
+        attempted.append("gemini")
+        async def gemini(model):
+            return await invoke(Target("gemini", model, GEMINI_URL, gemini_key))
+        try:
+            # Preserve existing Gemini-only behavior if no alternatives were authorized.
+            if external:
+                async with asyncio.timeout(24):
+                    result, model, backup = await try_models(primary, gemini)
+            else:
+                result, model, backup = await try_models(primary, gemini)
+            return result, "gemini", model, backup
+        except Exception as exc:
+            if not external or not _retryable(exc):
+                raise
+            last = exc
+    deadline = time.monotonic() + 18
+    for target in external:
+        key = (target.provider, target.model)
+        with _lock:
+            cooling = _cooldowns.get(key, 0) > time.monotonic()
+        if cooling:
+            continue
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        attempted.append(target.provider)
+        try:
+            async with asyncio.timeout(min(12, remaining)):
+                result = await invoke(target)
+            return result, target.provider, target.model, bool(gemini_key or len(attempted)>1)
+        except Exception as exc:
+            last = exc
+            # Never silently retry arbitrary application errors or bad tool input.
+            if not _retryable(exc):
+                raise
+            delay = _retry_after(exc) if getattr(exc, "status_code", None)==429 else 30
+            with _lock:
+                _cooldowns[key] = time.monotonic() + delay
+            log.warning("Provider %s unavailable; cooldown %ss", target.provider, delay)
+    raise GatewayUnavailable(attempted,last)
+
+def reset_cooldowns():
+    with _lock:
+        _cooldowns.clear()

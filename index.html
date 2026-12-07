@@ -240,6 +240,8 @@
             border-left: 3px solid #e11d48 !important;
         }
     </style>
+    <script src="./ai/search.js?v=eee0dfe0381b"></script>
+    <link rel="stylesheet" href="./ai/sidebar.css?v=23b97acfa85a">
 </head>
 <body class="bg-slate-50 dark:bg-[#0c111f] h-screen overflow-hidden font-sans text-slate-800 dark:text-slate-200 transition-colors duration-200 flex relative">
     
@@ -871,10 +873,10 @@
             </div>
         </div>
     </div>
-    <button onclick="openFeedbackModal()" class="fixed bottom-5 right-5 md:bottom-7 md:right-7 z-[50] p-3.5 rounded-full bg-gradient-to-r from-indigo-500 to-purple-600 text-white shadow-[0_4px_25px_rgba(79,70,229,0.4)] hover:shadow-[0_8px_30px_rgba(79,70,229,0.6)] border border-white/20 backdrop-blur-xl transition-all duration-300 hover:scale-110 active:scale-95 group flex items-center" title="แจ้งปัญหา / ติชม">
-        <div class="absolute inset-0 rounded-full bg-white/20 blur-md opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none"></div>
-        <svg class="w-6 h-6 relative z-10 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z"></path></svg>
-        <span class="max-w-0 opacity-0 overflow-hidden group-hover:max-w-[150px] group-hover:opacity-100 group-hover:ml-2.5 transition-all duration-500 ease-out whitespace-nowrap text-sm font-bold relative z-10 hidden md:block">แจ้งปัญหา / ติชม</span>
+    <button id="wu-ai-launch" type="button" aria-label="เปิด AI Assistant ในแถบด้านซ้าย" aria-controls="wu-ai-panel" aria-expanded="false" title="เปิด AI Assistant" class="fixed bottom-5 right-5 md:bottom-7 md:right-7 z-[50] px-4 py-3.5 rounded-full bg-gradient-to-r from-indigo-500 to-purple-600 text-white shadow-[0_4px_25px_rgba(79,70,229,0.4)] hover:shadow-[0_8px_30px_rgba(79,70,229,0.6)] border border-white/20 backdrop-blur-xl transition-all duration-300 hover:scale-105 active:scale-95 group flex items-center gap-2.5">
+        <span class="absolute inset-0 rounded-full bg-white/20 blur-md opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none"></span>
+        <svg class="w-6 h-6 relative z-10 shrink-0" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" viewBox="0 0 24 24"><path d="M10.5 2.5l2.3 6.2 6.2 2.3-6.2 2.3-2.3 6.2-2.3-6.2L2 11l6.2-2.3zM19 2v5m-2.5-2.5h5M19.5 16v4m-2-2h4"/></svg>
+        <span id="wu-ai-launch-label" class="relative z-10 text-sm font-bold whitespace-nowrap">ถาม AI ได้เลย</span>
     </button>
 
     <!-- Modal คู่มือการใช้งาน (Guide) -->
@@ -2413,6 +2415,10 @@
             }
         }
 
+        function isAIIncompleteRow(item) {
+            return !item.isDuplicateInstance && (!String(item["รหัสนักศึกษา"] ?? '').trim() || !String(item["ชื่อ"] ?? '').trim() || !String(item["นามสกุล"] ?? '').trim() || !String(item["ประเภทงาน"] ?? '').trim() || item["ประเภทงาน"] === "ไม่ได้ระบุ");
+        }
+
         function setFilter(cat) {
             const mainScrollContainer = document.querySelector('main');
             const docHeightBefore = mainScrollContainer.scrollHeight;
@@ -2690,6 +2696,7 @@ function updateWorkModeUI() {
             if (!statsContainer) return;
             
             if (data.length === 0) {
+                window.WUAIData?.captureObservations({substitutes:[],missings:[],withoutImage:[],multiCategories:[]});
                 statsContainer.classList.add('hidden');
                 return;
             }
@@ -2813,6 +2820,7 @@ function updateWorkModeUI() {
                 }
             });
             
+            window.WUAIData?.captureObservations({substitutes, missings, withoutImage, multiCategories});
             if (substitutes.length === 0 && missings.length === 0 && withoutImage.length === 0 && multiCategories.length === 0) {
                 statsContainer.classList.add('hidden');
                 return;
@@ -2849,7 +2857,7 @@ function updateWorkModeUI() {
                 html += `<div class="flex items-start gap-3">
                     <div class="mt-0.5 p-2 flex-shrink-0 rounded-full bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-400"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"></path></svg></div>
                     <div class="flex-1 w-full overflow-hidden">
-                        <div class="font-bold text-indigo-800 dark:text-indigo-400 mb-2">รายการทำแทน/ส่งแทน</div>
+                        <div id="wu-ai-evidence-substitutes" class="font-bold text-indigo-800 dark:text-indigo-400 mb-2">รายการทำแทน/ส่งแทน</div>
                         <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 w-full max-h-48 overflow-y-auto pr-2 custom-scrollbar">`;
                 substitutes.forEach(item => {
                     let id = item["รหัสนักศึกษา"] || "ไม่มีรหัส";
@@ -2868,7 +2876,7 @@ function updateWorkModeUI() {
                 html += `<div class="flex items-start gap-3 ${substitutes.length > 0 ? "pt-5 border-t border-slate-200 dark:border-slate-700/50" : ""}">
                     <div class="mt-0.5 p-2 flex-shrink-0 rounded-full bg-rose-100 dark:bg-rose-900/50 text-rose-600 dark:text-rose-400"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v3m0 0v3m0-3h3m-3 0H7"></path></svg></div>
                     <div class="flex-1 w-full overflow-hidden">
-                        <div class="font-bold text-rose-800 dark:text-rose-400 mb-2">รายการแจ้งรายชื่อหาย/ตกหล่น</div>
+                        <div id="wu-ai-evidence-missings" class="font-bold text-rose-800 dark:text-rose-400 mb-2">รายการแจ้งรายชื่อหาย/ตกหล่น</div>
                         <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 w-full max-h-48 overflow-y-auto pr-2 custom-scrollbar">`;
                 missings.forEach(item => {
                     let id = item["รหัสนักศึกษา"] || "ไม่มีรหัส";
@@ -2887,7 +2895,7 @@ function updateWorkModeUI() {
                 html += `<div class="flex items-start gap-3 ${(substitutes.length > 0 || missings.length > 0) ? "pt-5 border-t border-slate-200 dark:border-slate-700/50" : ""}">
                     <div class="mt-0.5 p-2 flex-shrink-0 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-600 dark:text-emerald-400"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg></div>
                     <div class="flex-1 w-full overflow-hidden">
-                        <div class="font-bold text-emerald-800 dark:text-emerald-400 mb-2">รายการที่อาจขอคะแนนหลายด้าน</div>
+                        <div id="wu-ai-evidence-multiCategories" class="font-bold text-emerald-800 dark:text-emerald-400 mb-2">รายการที่อาจขอคะแนนหลายด้าน</div>
                         <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 w-full max-h-48 overflow-y-auto pr-2 custom-scrollbar">`;
                 multiCategories.forEach(item => {
                     let id = item["รหัสนักศึกษา"] || "ไม่มีรหัส";
@@ -2913,7 +2921,7 @@ function updateWorkModeUI() {
                 html += `<div class="flex items-start gap-3 ${(substitutes.length > 0 || missings.length > 0 || multiCategories.length > 0) ? "pt-5 border-t border-slate-200 dark:border-slate-700/50" : ""}">
                     <div class="mt-0.5 p-2 flex-shrink-0 rounded-full bg-violet-100 dark:bg-violet-900/50 text-violet-600 dark:text-violet-400"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg></div>
                     <div class="flex-1 w-full overflow-hidden">
-                        <div class="font-bold text-violet-800 dark:text-violet-400 mb-2">คาดว่ายังไม่ส่งรูปภาพแนบมา (${withoutImage.length} คน)</div>
+                        <div id="wu-ai-evidence-withoutImage" class="font-bold text-violet-800 dark:text-violet-400 mb-2">คาดว่ายังไม่ส่งรูปภาพแนบมา (${withoutImage.length} คน)</div>
                         <div class="flex flex-wrap gap-2 w-full max-h-48 overflow-y-auto pr-2 custom-scrollbar">`;
                 withoutImage.forEach(item => {
                     let id = item["รหัสนักศึกษา"] || "ไม่มีรหัส";
@@ -3586,6 +3594,7 @@ function updateWorkModeUI() {
             updateSummary(baseData); 
 
             let displayData = baseData;
+            const aiSequenceDuplicates = activeCategoryFilters.includes('ai_sequence_duplicate') ? window.WUAIData?.duplicateSequenceRows(baseData) : null;
             if (activeCategoryFilters.length > 0) {
                 displayData = displayData.filter(item => {
                     let isMatch = false;
@@ -3593,6 +3602,8 @@ function updateWorkModeUI() {
                     if (activeCategoryFilters.includes('bonus') && getBonusScore(item) > 0) isMatch = true;
                     if (activeCategoryFilters.includes('reply') && item["สถานะ"] === "เม้นย่อย") isMatch = true;
                     if (activeCategoryFilters.includes('faded') && item.isFaded) isMatch = true;
+                    if (activeCategoryFilters.includes('ai_incomplete') && isAIIncompleteRow(item)) isMatch = true;
+                    if (aiSequenceDuplicates?.has(item)) isMatch = true;
                     if (activeCategoryFilters.includes(item["ประเภทงาน"])) isMatch = true;
                     return isMatch;
                 });
@@ -3609,7 +3620,9 @@ function updateWorkModeUI() {
                         'duplicate': '⚠️ ส่งซ้ำ',
                         'bonus': '✨ ได้โบนัส',
                         'reply': '↪️ เม้นย่อย',
-                        'faded': '👁️ ซ่อนไว้'
+                        'faded': '👁️ ซ่อนไว้',
+                        'ai_incomplete': 'ข้อมูลไม่ครบ',
+                        'ai_sequence_duplicate': 'เลขลำดับซ้ำ (แยกตามไฟล์)'
                     };
                     let filterNames = activeCategoryFilters.map(f => labels[f] || f);
                     document.getElementById('threadBannerText').innerText = `กำลังดูเฉพาะกลุ่ม: ${filterNames.join(', ')}`;
@@ -3622,70 +3635,7 @@ function updateWorkModeUI() {
             }
 
             if (searchTerms.length > 0) {
-                // 🌟 Google-like Smart Search Engine
-                // Step 1: ดึง "keyword + ตัวเลข" pattern จาก query ดิบ (เช่น "ทีมที่4", "ลำดับ5", "คะแนน2")
-                const fieldFilters = [];
-                let leftover = searchQuery;
-
-                const keywordPatterns = [
-                    // รองรับ "ทีม", "ทีน", "ทิม", "ทึม", "กลุ่ม", "กลุม", "กลุ่ม"
-                    { regex: /(?:ท[ีิึ][มน](?:ที่)?|กลุ[่]?[มน](?:ที่)?|team|group)\s*(\d+)/gi, field: 'team' },
-                    // รองรับ "ลำดับ", "ลาดับ"
-                    { regex: /(?:ล[ำา]ดับ(?:ที่)?|seq(?:uence)?)\s*(\d+)/gi, field: 'seq' },
-                    { regex: /(?:คะแนน|แต้ม|score)\s*(\d+)/gi, field: 'score' },
-                    // รองรับ "ไลก์", "ไลค์", "ไลค", "ไลก"
-                    { regex: /(?:ไล[ก-ฮ][์]?|like[s]?)\s*(\d+)/gi, field: 'likes' },
-                    // รองรับ "สาย"
-                    { regex: /(?:สาย(?:ที่)?|thread)\s*(\d+)/gi, field: 'thread' },
-                ];
-
-                for (const kp of keywordPatterns) {
-                    kp.regex.lastIndex = 0;
-                    let match;
-                    while ((match = kp.regex.exec(searchQuery)) !== null) {
-                        fieldFilters.push({ field: kp.field, value: match[1] });
-                        leftover = leftover.replace(match[0], ' ');
-                    }
-                }
-
-                // Step 2: คำที่เหลือ (ไม่ใช่ keyword pattern) จะค้นหาแบบ full-text
-                const freeTerms = leftover.trim().split(/\s+/).filter(t => t.length > 0);
-
-                displayData = displayData.filter(item => {
-                    // ตรวจ field filters (keyword + ค่า) — ต้อง match ทุกอัน
-                    for (const ff of fieldFilters) {
-                        let fieldVal = '';
-                        if (ff.field === 'team') fieldVal = item["ทีม"] !== undefined ? String(item["ทีม"]).trim() : "";
-                        else if (ff.field === 'seq') fieldVal = item["ลำดับที่"] !== undefined ? String(item["ลำดับที่"]).trim() : "";
-                        else if (ff.field === 'score') fieldVal = item["คะแนน"] !== undefined ? String(item["คะแนน"]).trim() : "";
-                        else if (ff.field === 'likes') fieldVal = item["ไลก์"] !== undefined ? String(item["ไลก์"]).trim() : "";
-                        else if (ff.field === 'thread') fieldVal = (item["สายสนทนา"] || "").trim();
-                        if (fieldVal !== ff.value) return false;
-                    }
-
-                    // ถ้าไม่มี free terms เหลือ (แปลว่า keyword pattern จับหมดแล้ว) → ผ่าน
-                    if (freeTerms.length === 0) return true;
-
-                    // Full-text search: รวมทุกฟิลด์เป็นก้อนเดียว
-                    const fullText = [
-                        item["รหัสนักศึกษา"] || "",
-                        item["ชื่อ"] || "",
-                        item["นามสกุล"] || "",
-                        (item["ชื่อ"] || "") + " " + (item["นามสกุล"] || ""),
-                        (item["ชื่อ"] || "") + (item["นามสกุล"] || ""),
-                        item["ประเภทงาน"] || "",
-                        item["สถานะ"] || "",
-                        item["สายสนทนา"] || "",
-                        item["คอมเมนต์เต็มต้นฉบับ"] || "",
-                        item["ทีม"] !== undefined ? String(item["ทีม"]) : "",
-                        item["ลำดับที่"] !== undefined ? String(item["ลำดับที่"]) : "",
-                        item["คะแนน"] !== undefined ? String(item["คะแนน"]) : "",
-                        item["ไลก์"] !== undefined ? String(item["ไลก์"]) : "",
-                        item.fileName || ""
-                    ].join(" ").toLowerCase();
-
-                    return freeTerms.every(term => fullText.includes(term));
-                });
+                displayData = displayData.filter(window.WUSearch.compile(searchQuery, currentMode === 'merged' ? 'source' : 'all'));
             }
 
             // 🌟 ให้รายการซ้ำแสดงบนจอเสมอ (แต่อยู่ในสถานะปิดตา/faded ตามค่าเริ่มต้น)
@@ -3695,7 +3645,7 @@ function updateWorkModeUI() {
 
             let finalRenderData = [];
             if (currentMode === 'merged') {
-                 let isBypassMerge = activeCategoryFilters.includes('duplicate') || activeCategoryFilters.includes('faded') || (activeCategoryFilters.length === 0 && searchQuery !== "" && displayData.every(d => d["รหัสนักศึกษา"].toLowerCase().includes(searchQuery)));
+                 let isBypassMerge = activeCategoryFilters.includes('ai_sequence_duplicate') || activeCategoryFilters.includes('ai_incomplete') || activeCategoryFilters.includes('duplicate') || activeCategoryFilters.includes('faded') || (activeCategoryFilters.length === 0 && searchQuery !== "" && displayData.every(d => d["รหัสนักศึกษา"].toLowerCase().includes(searchQuery)));
                  
                  if (!isBypassMerge) {
                       let mergedGroups = {};
@@ -3721,6 +3671,11 @@ function updateWorkModeUI() {
                  } else { finalRenderData = displayData; }
             } else { 
                 finalRenderData = displayData; 
+            }
+
+            // In combined mode, score/likes refer to the actual combined row totals.
+            if (currentMode === 'merged' && searchTerms.length > 0) {
+                finalRenderData = finalRenderData.filter(window.WUSearch.compile(searchQuery, 'totals'));
             }
 
             // เรียงลำดับตามโหมดการทำงาน
@@ -3772,6 +3727,8 @@ function updateWorkModeUI() {
                 });
             }
 
+            // Read-only AI snapshot of actual table rows; no rendering behavior is changed.
+            window.WUAIData?.captureView(finalRenderData);
             updateSequenceStats(finalRenderData);
             updateTeamStats(finalRenderData);
             
@@ -4031,6 +3988,7 @@ function updateWorkModeUI() {
         }
 
         function downloadExcel() {
+            const aiExportSequenceDuplicates = activeCategoryFilters.includes('ai_sequence_duplicate') ? window.WUAIData?.duplicateSequenceRows(currentlyDisplayedData) : null;
             function isItemMatchFilters(item) {
                 // ข้ามเม้นย่อยในสายสนทนาเดิมที่โดนซ่อนไปแล้ว
                 if (item._ignoreSameThreadSub) return false;
@@ -4042,6 +4000,8 @@ function updateWorkModeUI() {
                 
                 // 🌟 ให้ Excel สามารถดึงตัวที่ถูกซ่อนมาได้ (ถ้าเปิดกรองเอาไว้)
                 if (activeCategoryFilters.includes('faded') && item.isFaded) return true;
+                if (activeCategoryFilters.includes('ai_incomplete') && isAIIncompleteRow(item)) return true;
+                if (aiExportSequenceDuplicates?.has(item)) return true;
                 
                 if (activeCategoryFilters.includes(item["ประเภทงาน"])) return true;
                 return false;
@@ -4051,48 +4011,9 @@ function updateWorkModeUI() {
             const searchQuery = document.getElementById('searchInput').value.toLowerCase().trim();
             const searchTerms = searchQuery.split(/\s+/).filter(t => t.length > 0);
 
+            const searchMatcher = window.WUSearch.compile(searchQuery, currentMode === 'merged' ? 'source' : 'all');
             function isItemMatchSearch(item) {
-                if (searchTerms.length === 0) return true;
-
-                // ใช้ keyword patterns เดียวกับ renderTable
-                const keywordPatterns = [
-                    { regex: /(?:ท[ีิึ][มน](?:ที่)?|กลุ[่]?[มน](?:ที่)?|team|group)\s*(\d+)/gi, field: 'team' },
-                    { regex: /(?:ล[ำา]ดับ(?:ที่)?|seq(?:uence)?)\s*(\d+)/gi, field: 'seq' },
-                    { regex: /(?:คะแนน|แต้ม|score)\s*(\d+)/gi, field: 'score' },
-                    { regex: /(?:ไล[ก-ฮ][์]?|like[s]?)\s*(\d+)/gi, field: 'likes' },
-                    { regex: /(?:สาย(?:ที่)?|thread)\s*(\d+)/gi, field: 'thread' },
-                ];
-                let fieldFilters = [];
-                let leftover = searchQuery;
-                for (const kp of keywordPatterns) {
-                    kp.regex.lastIndex = 0;
-                    let match;
-                    while ((match = kp.regex.exec(searchQuery)) !== null) {
-                        fieldFilters.push({ field: kp.field, value: match[1] });
-                        leftover = leftover.replace(match[0], ' ');
-                    }
-                }
-                const freeTerms = leftover.trim().split(/\s+/).filter(t => t.length > 0);
-
-                for (const ff of fieldFilters) {
-                    let fieldVal = '';
-                    if (ff.field === 'team') fieldVal = item["ทีม"] !== undefined ? String(item["ทีม"]).trim() : "";
-                    else if (ff.field === 'seq') fieldVal = item["ลำดับที่"] !== undefined ? String(item["ลำดับที่"]).trim() : "";
-                    else if (ff.field === 'score') fieldVal = item["คะแนน"] !== undefined ? String(item["คะแนน"]).trim() : "";
-                    else if (ff.field === 'likes') fieldVal = item["ไลก์"] !== undefined ? String(item["ไลก์"]).trim() : "";
-                    else if (ff.field === 'thread') fieldVal = (item["สายสนทนา"] || "").trim();
-                    if (fieldVal !== ff.value) return false;
-                }
-                if (freeTerms.length === 0) return true;
-                const fullText = [
-                    item["รหัสนักศึกษา"] || "", item["ชื่อ"] || "", item["นามสกุล"] || "",
-                    (item["ชื่อ"] || "") + " " + (item["นามสกุล"] || ""),
-                    item["ประเภทงาน"] || "", item["สถานะ"] || "", item["สายสนทนา"] || "",
-                    item["คอมเมนต์เต็มต้นฉบับ"] || "",
-                    item["ทีม"] !== undefined ? String(item["ทีม"]) : "",
-                    item.fileName || ""
-                ].join(" ").toLowerCase();
-                return freeTerms.every(term => fullText.includes(term));
+                return searchMatcher(item);
             }
 
             const cols = getSelectedColumns(); const workbook = XLSX.utils.book_new();
@@ -4194,7 +4115,7 @@ function updateWorkModeUI() {
                     });
                 });
                 
-                mergedList = Object.values(mergedGroups);
+                mergedList = Object.values(mergedGroups).filter(window.WUSearch.compile(searchQuery, 'totals'));
                 const cleanRecords = mergedList.map(item => prepareRow(item, true));
                 if(cleanRecords.length === 0) return alert("ไม่มีข้อมูลสำหรับดาวน์โหลด");
                 const worksheet = XLSX.utils.json_to_sheet(cleanRecords);
@@ -5653,7 +5574,7 @@ function updateWorkModeUI() {
                 const filterDropdown = document.getElementById('hubMonthFilter');
                 if(filterDropdown) {
                     const currentVal = filterDropdown.value;
-                    filterDropdown.innerHTML = '<option value="all">📅 ทุกเดือน</option>';
+                    filterDropdown.innerHTML = '<option value="all">ทุกเดือน</option>';
                     Array.from(monthSet).forEach(my => {
                         filterDropdown.innerHTML += `<option value="${my}">${my}</option>`;
                     });
@@ -6087,7 +6008,7 @@ function updateWorkModeUI() {
                 const filterDropdown = document.getElementById('hubMonthFilter');
                 if(filterDropdown) {
                     const currentVal = filterDropdown.value;
-                    filterDropdown.innerHTML = '<option value="all">📅 ทุกเดือน</option>';
+                    filterDropdown.innerHTML = '<option value="all">ทุกเดือน</option>';
                     Array.from(monthSet).forEach(my => {
                         filterDropdown.innerHTML += `<option value="${my}">${my}</option>`;
                     });
@@ -6232,5 +6153,11 @@ function updateWorkModeUI() {
         }
 
         </script>
+    <script src="./ai/data.js?v=4d9e0557ae4a"></script>
+    <script src="./ai/raw.js?v=f2ade02ef69a"></script>
+    <script src="./ai/history.js?v=e8370e15a08c"></script>
+    <script src="./ai/lite.js?v=406e169cbca5"></script>
+    <script src="./ai/device.js?v=0cd9219f3d65"></script>
+    <script src="./ai/sidebar.js?v=6d080e684295"></script>
 </body>
 </html>

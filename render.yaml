@@ -1,0 +1,28 @@
+# This Blueprint requests a free, on-demand Render web service.
+# It sleeps after 15 idle minutes and may take ~1 minute to wake.
+# No paid instance should be created from this blueprint.
+services:
+  - type: web
+    name: wu-volunteer-ai
+    runtime: python
+    plan: free
+    buildCommand: pip install -r ai_backend/requirements.txt
+    startCommand: uvicorn ai_backend.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips="*"
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: WU_AI_DEPLOYMENT
+        value: production
+      - key: WU_AI_REQUIRE_EDGE_SECRET
+        value: "1"
+      - key: WU_AI_EDGE_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: WU_AI_AGENT_MODEL
+        value: gemini-3.5-flash
+      - key: WU_AI_FALLBACK_MODELS
+        value: gemini-3.5-flash-lite,gemini-3.1-flash-lite
+      - key: WU_AI_MODEL
+        value: gemini-3.5-flash-lite

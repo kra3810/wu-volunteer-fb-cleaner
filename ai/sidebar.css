@@ -1,0 +1,110 @@
+/* Only docking/layout/animation here; appearance uses the site's Tailwind theme. */
+#wu-ai-launch{isolation:isolate}
+#wu-ai-launch:focus-visible{outline:2px solid #a5b4fc;outline-offset:3px}
+#wu-ai-launch.wu-ai-invite::after{content:"";position:absolute;inset:0;border:2px solid #a78bfa;border-radius:inherit;pointer-events:none;animation:wu-ai-ring 1.8s ease-out 3 both}
+@keyframes wu-ai-ring{0%{transform:scale(1);opacity:.8}80%,100%{transform:scale(1.14);opacity:0}}
+#wu-ai-launch[aria-expanded="true"]{outline:2px solid #a5b4fc;outline-offset:3px}
+#mainSidebar.wu-ai-active{width:var(--wu-ai-width,380px);position:relative;flex-shrink:0;margin-left:0!important;transform:none!important;transition:none;border-right-color:#818cf899}
+#mainSidebar.wu-ai-active>:not(#wu-ai-panel){display:none!important}
+#wu-ai-panel{display:none;flex:1;min-height:0;min-width:0;position:relative;flex-direction:column;font-size:14px;line-height:1.65}
+#mainSidebar.wu-ai-active>#wu-ai-panel{display:flex;animation:wu-ai-enter .28s ease-out both}
+#wu-ai-panel button:focus-visible,#wu-ai-resize:focus-visible{outline:2px solid #818cf8;outline-offset:2px}
+.wu-ai-header{padding:20px 18px 16px;flex:none}
+.wu-ai-context{overflow-wrap:anywhere}
+#wu-ai-chat{flex:1;min-height:0;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:12px;overscroll-behavior:contain}
+.wu-ai-message{padding:12px 14px;border-radius:16px;max-width:95%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;flex-shrink:0}
+.wu-ai-message.assistant{align-self:flex-start;border-top-left-radius:5px}
+.wu-ai-message.user{align-self:flex-end;border-top-right-radius:5px}
+.wu-ai-suggestions{flex:none;display:flex;flex-wrap:wrap;gap:6px;padding:0 18px 14px}
+.wu-ai-footer{flex:none;padding:12px 18px}
+#wu-ai-input{flex:1;min-width:0;resize:vertical;max-height:100px;min-height:40px;padding:9px;font:inherit}
+#wu-ai-resize{position:absolute;right:-4px;top:0;bottom:0;width:8px;cursor:col-resize;touch-action:none;z-index:1}
+#wu-ai-resize:hover,#wu-ai-resize:focus-visible{background:#818cf8}
+body.wu-ai-resizing{cursor:col-resize;user-select:none}
+@keyframes wu-ai-enter{from{opacity:.4;transform:translateX(-7px)}to{opacity:1;transform:translateX(0)}}
+#mainSidebar.wu-ai-active .wu-ai-header{animation:wu-ai-header-flash .85s ease-out}
+@keyframes wu-ai-header-flash{from{box-shadow:inset 0 3px 0 #818cf8;background-color:#818cf81c}to{box-shadow:inset 0 3px 0 transparent;background-color:transparent}}
+@media(max-width:767px){
+ body.wu-ai-docked{flex-direction:column}
+ #mainSidebar.wu-ai-active{width:100%;height:var(--wu-ai-height,46dvh);flex:0 0 auto;border-right:0;border-bottom:1px solid #818cf8}
+ body.wu-ai-docked>main{flex:1 1 0;min-height:0;height:auto;width:100%}
+ body.wu-ai-docked>button[onclick="toggleTheme()"]{top:calc(var(--wu-ai-height,46dvh) + 10px)}
+ #wu-ai-resize{left:0;right:0;bottom:-4px;top:auto;height:8px;width:auto;cursor:row-resize}
+ body.wu-ai-resizing{cursor:row-resize}
+ .wu-ai-header{padding:9px 13px 7px}
+ .wu-ai-context{margin-top:5px;padding:5px 8px}
+ #wu-ai-chat{padding:8px 12px}
+ .wu-ai-suggestions{display:none}
+ .wu-ai-footer{padding:6px 12px}
+ #wu-ai-input{min-height:36px;font-size:16px;padding:7px}
+ .wu-ai-send{padding:8px 12px}
+}
+@media(prefers-reduced-motion:reduce){#wu-ai-launch,#mainSidebar.wu-ai-active>#wu-ai-panel,#mainSidebar.wu-ai-active .wu-ai-header{transition:none;animation:none}#wu-ai-launch.wu-ai-invite::after{animation:none;opacity:0}}
+
+.wu-ai-send:disabled{opacity:.5;cursor:wait;transform:none}
+
+.wu-ai-raw-preview{margin-top:10px;border-top:1px solid #94a3b833;padding-top:8px;font-size:12px}
+.wu-ai-raw-preview summary{cursor:pointer;font-weight:600;color:#818cf8}
+.wu-ai-raw-preview pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:250px;overflow:auto;font:inherit;background:#94a3b812;border-radius:8px;padding:8px;margin-top:6px}
+.wu-ai-raw-controls{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.wu-ai-raw-button{font-size:12px;font-weight:600;padding:7px 9px;border:1px solid #818cf866;border-radius:9px;color:#4f46e5;background:#6366f110}
+.dark .wu-ai-raw-button{color:#a5b4fc}
+.wu-ai-raw-button:hover{background:#6366f125}
+.wu-ai-raw-note{font-size:12px;opacity:.8;margin-top:8px}
+
+/* Compact evidence review: overview first, details only when expanded. */
+.wu-ai-report-message{width:100%;max-width:100%;white-space:normal!important}
+.wu-ai-report-header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:6px}
+.wu-ai-report-header>strong{font-size:14px;line-height:1.45;color:#4338ca}
+.dark .wu-ai-report-header>strong{color:#c4b5fd}
+.wu-ai-report-status{display:inline-flex;flex:none;font-size:11px;font-weight:700;line-height:1.4;padding:4px 7px;border-radius:999px;background:#e0e7ff;color:#4338ca}
+.dark .wu-ai-report-status{background:#6366f125;color:#c7d2fe}
+.wu-ai-report-intro{font-size:12px;line-height:1.55;margin:0 0 10px;color:#64748b}
+.dark .wu-ai-report-intro{color:#94a3b8}
+.wu-ai-report-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.wu-ai-report-stat{border:1px solid #94a3b82e;border-radius:11px;background:#94a3b810;padding:8px 10px;min-width:0;display:flex;flex-direction:column;gap:1px}
+.wu-ai-report-stat b{font-size:19px;line-height:1.25;color:#4f46e5;letter-spacing:-.02em}
+.dark .wu-ai-report-stat b{color:#a5b4fc}
+.wu-ai-report-stat span{font-size:11px;line-height:1.45;color:#64748b}
+.dark .wu-ai-report-stat span{color:#94a3b8}
+.wu-ai-report-findings{margin-top:12px}
+.wu-ai-report-findings>strong,.wu-ai-report-section-title{font-size:12px;font-weight:800;color:#334155}
+.dark .wu-ai-report-findings>strong,.dark .wu-ai-report-section-title{color:#e2e8f0}
+.wu-ai-report-findings ul{list-style:disc;padding-left:18px;margin:6px 0 10px;display:grid;gap:5px;font-size:12px;line-height:1.55}
+.wu-ai-report-section-title{padding:8px 0;border-top:1px solid #94a3b835}
+.wu-ai-report-batch{margin:5px 0;border:1px solid #818cf83b;border-radius:10px;overflow:hidden;background:#818cf807}
+.wu-ai-report-batch>summary{cursor:pointer;list-style-position:inside;padding:10px;font-size:12px;line-height:1.5;font-weight:700;color:#4f46e5}
+.dark .wu-ai-report-batch>summary{color:#c7d2fe}
+.wu-ai-report-batch[open]>summary{background:#818cf814}
+.wu-ai-report-batch-body{padding:8px 10px 11px;border-top:1px solid #94a3b82a;display:grid;gap:7px;font-size:12px;line-height:1.6}
+.wu-ai-report-answer{white-space:pre-wrap;overflow-wrap:anywhere}
+.wu-ai-report-thread{padding:7px;border-radius:8px;background:#94a3b810;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:7px}
+.wu-ai-report-thread .wu-ai-raw-button{padding:4px 7px;font-size:11px}
+.wu-ai-report-subnote{margin:0;color:#b45309;font-size:12px}
+.dark .wu-ai-report-subnote{color:#fcd34d}
+.wu-ai-report-footer{font-size:11px;color:#64748b;margin:10px 0 0;padding-top:8px;border-top:1px solid #94a3b82c}
+.dark .wu-ai-report-footer{color:#94a3b8}
+.wu-ai-raw-preview>p{font-size:11px;line-height:1.5;color:#64748b;margin:6px 0}
+.dark .wu-ai-raw-preview>p{color:#94a3b8}
+.wu-ai-raw-preview details{border-top:1px solid #94a3b82e;padding:6px 0}
+.wu-ai-raw-preview details summary{font-size:11px}
+.wu-ai-raw-controls .wu-ai-raw-button{line-height:1.4}
+@media(max-width:767px){
+ .wu-ai-report-message{padding:11px!important}
+ .wu-ai-report-stat{padding:7px 8px}
+ .wu-ai-report-stat b{font-size:17px}
+ .wu-ai-report-header>strong{font-size:13px}
+}
+
+
+.wu-ai-report-highlights{margin:9px 0;padding:10px;border-radius:10px;border:1px solid #818cf836;background:#818cf80b}
+.wu-ai-report-highlights strong{font-size:12px;color:#4338ca}
+.dark .wu-ai-report-highlights strong{color:#c7d2fe}
+.wu-ai-report-highlights p{font-size:12px;line-height:1.55;margin:6px 0 0;overflow-wrap:anywhere}
+
+
+.wu-ai-report-synthesis{margin:12px 0;padding:11px;border:1px solid #818cf85e;border-radius:12px;background:#6366f111}
+.wu-ai-report-synthesis>strong{display:block;color:#4338ca;font-size:12px;margin-bottom:7px}
+.dark .wu-ai-report-synthesis>strong{color:#c4b5fd}
+.wu-ai-report-synthesis .wu-ai-report-answer{font-size:12px;line-height:1.65}
+.wu-ai-report-synthesis .wu-ai-raw-controls{margin-top:8px}

@@ -1,0 +1,16 @@
+{
+  "name": "wu-ai-cloud",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test.mjs"
+  },
+  "dependencies": {
+    "@mlc-ai/web-llm": "0.2.89",
+    "jose": "6.2.18"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
