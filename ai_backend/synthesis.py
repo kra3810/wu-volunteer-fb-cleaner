@@ -113,7 +113,7 @@ async def synthesize_raw(payload):
                 return await client.chat.completions.create(
                     model=selected_model, messages=conversation,
                     max_tokens=950, timeout=timeout)
-            return await try_models(initial_model, call_model)
+            return await try_models(initial_model, call_model, retry_transient=True, attempt_seconds=10)
 
         try:
             response, model_name, used_backup = await completion_with_quota_fallback(
