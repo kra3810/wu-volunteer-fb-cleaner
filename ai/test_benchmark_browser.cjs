@@ -141,7 +141,7 @@ test('browser smoke accepts active-scope count and emits version metadata',async
   return {ok:true,status:200,json:async()=>({model,runtime_instance:'instance-a',text:JSON.stringify({calls:[tool]})})};
  });
  const r=await h.run('smoke');
- assert.equal(r.benchmark_version,'2.6-readiness-wait');assert.deepEqual(r.results.map(x=>x.passed),[2,2]);
+ assert.equal(r.benchmark_version,'2.7-deferred-queue');assert.deepEqual(r.results.map(x=>x.passed),[2,2]);
 });
 
 test('replay the real Gemini 3.1 calculation trace with preserved benchmark assertion',async()=>{
@@ -214,4 +214,31 @@ test('readiness polling is bounded and never treats a still-checking model as ce
  });
  const r=await h.run('smoke');
  assert.equal(statuses,27);assert.equal(posts,0);assert.deepEqual(r.results.map(x=>x.skipped),[2,2]);
+});
+
+test('full resume defers rejected case and tests independent case after provider recovery',async()=>{
+ const model=models[0],calls=[];let rejected=false,remainingCooldown=0;
+ const h=setup(async(url,opts)=>{
+  if(url.endsWith('status')){
+   if(remainingCooldown>0){remainingCooldown--;return {ok:false,status:503,json:async()=>({runtime_protocol:2,runtime_instance:'instance-a',runtime_revision:'rev-a',ready:false,models:[],configured_models:models,certification:{[model]:{state:'cooldown',reason:'cooldown',retry_in_seconds:1}}})}}
+   return statusReply('instance-a',[model]);
+  }
+  const body=JSON.parse(opts.body),question=JSON.parse(body.messages[1].content).question;calls.push(question);
+  if(!rejected){rejected=true;remainingCooldown=1;return {ok:false,status:503,json:async()=>({reasons:['http_503']})}}
+  const tool=question.includes('เปอร์เซ็นต์')?{kind:'calculate',scope:'all',numerator:'hidden',denominator:'rows'}:{kind:'count',scope:'all',metric:'active_students'};
+  return {ok:true,status:200,json:async()=>({model,runtime_instance:'instance-a',text:JSON.stringify({calls:[tool]})})};
+ });
+ vm.runInContext("byId('model').value="+JSON.stringify(model),h.ctx);
+ vm.runInContext("lastResult=safeImport({mode:'live',suite:'full',synthetic_only:true,results:"+JSON.stringify([{model,items:['query','search','navigate','filter','audit','evidence','read_source','compare','context','highlights','multi_tool'].map(id=>({id,pass:true}))}])+"})",h.ctx);
+ const r=await h.run('resume');
+ assert.equal(r.results[0].passed,13);assert.equal(r.gateway_requests,3);
+ assert.equal(r.results[0].items.find(x=>x.id==='count').prior_attempts[0].blocked_code,'http_503');
+ assert.match(calls[1],/เปอร์เซ็นต์/);
+});
+test('full resume does not replay ambiguous POST connection failures',async()=>{
+ let posts=0;const model=models[0];
+ const h=setup(async(url,opts)=>{if(url.endsWith('status'))return statusReply('instance-a',[model]);posts++;throw Error('connection lost')});
+ vm.runInContext("byId('model').value="+JSON.stringify(model),h.ctx);
+ vm.runInContext("lastResult=safeImport({mode:'live',suite:'full',synthetic_only:true,results:"+JSON.stringify([{model,items:['query','search','navigate','filter','audit','evidence','read_source','compare','context','highlights','multi_tool'].map(id=>({id,pass:true}))}])+"})",h.ctx);
+ const r=await h.run('resume');assert.equal(posts,1);assert.equal(r.results[0].passed,11);assert.equal(r.results[0].skipped,2);
 });

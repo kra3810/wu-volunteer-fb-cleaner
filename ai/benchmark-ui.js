@@ -92,6 +92,60 @@ function reportResult(){
   r.passed=r.items.filter(x=>x.pass===true).length;r.failed=r.items.filter(x=>x.pass===false).length;r.skipped=r.items.filter(x=>x.pass===null).length;r.imported_passed=r.items.filter(x=>x.pass===true&&x.imported).length;r.current_passed=r.items.filter(x=>x.pass===true&&!x.imported).length;
  }
 }
+// Full resume uses a bounded, fair queue. A temporarily blocked case must
+// not prevent independent cases from being tested after the provider recovers.
+async function resumePending({models,allModels,selected,results,config,budget,signal}){
+ const jobs=new Map(),blocked=new Map(),outages=new Map(),retryJobs=new Map();
+ const fatalCodes=new Set(['runtime_changed','runtime_protocol','authentication_required','unexpected_model']);
+ const recoverable=new Set(['http_503','timeout','network','cooldown','not_certified','local_rpm','quota','busy','request_deadline','http_502','http_504']);
+ for(const model of models){
+  let r=results.find(x=>x.model===model);
+  if(!r){r={model,items:[]};results.push(r)}
+  jobs.set(model,selected.filter(c=>!r.items.some(x=>x.id===c.id&&x.pass===true)));
+  retryJobs.set(model,[]);
+ }
+ let checks=0,waited=0,turn=0;
+ const pending=()=>models.some(m=>(jobs.get(m).length||retryJobs.get(m).length)&&!blocked.get(m));
+ while(pending()&&!signal.aborted&&budget.used<budget.limit){
+  const status=verifyStatus(config,await request(config,'status'));
+  const order=models.slice(turn).concat(models.slice(0,turn));
+  const available=order.filter(m=>!blocked.get(m)&&(jobs.get(m).length||retryJobs.get(m).length)&&status.models.includes(m));
+  if(!available.length){
+   const states=models.filter(m=>!blocked.get(m)&&(jobs.get(m).length||retryJobs.get(m).length)).map(m=>status.certification?.[m]);
+   const canRecover=states.some(st=>st&&(['pending','checking'].includes(st.state)||(Number(st.retry_in_seconds)>0&&Number(st.retry_in_seconds)*1000<=240000-waited&&['retry_wait','cooldown','local_rpm'].includes(st.state))));
+   if(!canRecover||checks>=24||waited>=240000)break;
+   if(checks===0)append('รอความพร้อมของโมเดลในคิว · ตรวจสถานะเท่านั้น ไม่ใช้โควตา AI');
+   checks++;waited+=10000;await sleep(10000,signal);continue;
+  }
+  const model=available[0],r=results.find(x=>x.model===model);
+  turn=(models.indexOf(model)+1)%models.length;
+  const fresh=jobs.get(model),retries=retryJobs.get(model);
+  const job=fresh.length?{c:fresh.shift(),retry:false}:retries.shift();
+  const c=job.c;
+  append(model+' · '+c.id+(job.retry?' · ทดสอบอีกครั้งหลังผู้ให้บริการฟื้นตัว':'')+' …');
+  const item=await execute(c,{live:true,config,model,exclude:allModels.filter(m=>m!==model),budget,interval:5500});
+  item.runtime_revision=config.revision||null;
+  const previous=r.items.find(x=>x.id===c.id);
+  if(previous){item.prior_attempts=[...(previous.prior_attempts||[]),{pass:previous.pass,error:previous.error,blocked_code:previous.blocked_code,api_requests:previous.api_requests,stages:previous.stages}];}
+  r.items=r.items.filter(x=>x.id!==c.id);r.items.push(item);
+  append((item.pass===null?'SKIP':item.pass?'PASS':'FAIL')+' · Gateway '+item.gateway_ms+' ms · '+item.api_requests+' calls'+(item.error?' · '+item.error:''));
+  lastResult.gateway_requests=budget.used;persist();
+  if(!item.blocked_code)continue;
+  const code=item.blocked_code;
+  if(fatalCodes.has(code))throw blockedError(code,item.error);
+  // An ambiguous connection failure may already have consumed quota. Do not
+  // replay that request/case. Only a known provider rejection, or a case that
+  // sent nothing, can be attempted once again after readiness returns.
+  const count=(outages.get(model)||0)+1;outages.set(model,count);
+  if(!recoverable.has(code)||count>=3){blocked.set(model,code);append(model+' · พักโมเดลนี้ ('+code+')');continue}
+  if(!job.retry&&(code==='http_503'||item.api_requests===0))retries.push({c,retry:true});
+  append(model+' · พักข้อ '+c.id+' ('+code+') · ดำเนินข้ออื่นเมื่อพร้อม');
+ }
+ for(const model of models){
+  const r=results.find(x=>x.model===model);
+  for(const c of selected)if(!r.items.some(x=>x.id===c.id))r.items.push({id:c.id,category:c.category,pass:null,error:blocked.get(model)||(signal.aborted?'cancelled':budget.used>=budget.limit?'budget exhausted':'waiting_for_provider'),elapsed_ms:0,api_requests:0});
+ }
+}
 async function run(mode){
  if(controller)return;
  const resume=mode==='resume',previous=resume?lastResult:null;
@@ -122,6 +176,8 @@ async function run(mode){
     append(model+' ยังไม่พร้อม'+(state?.retry_in_seconds?' · ตรวจใหม่ใน '+state.retry_in_seconds+' วินาที':''));
    }
   }
+  if(resume&&suite==='full')await resumePending({models,allModels,selected,results,config,budget,signal});
+  else {
   let stopAll=null;
   for(const model of models){
    let stopModel=null;
@@ -144,6 +200,7 @@ async function run(mode){
      if(['runtime_changed','runtime_protocol','authentication_required'].includes(stopModel))stopAll=stopModel;
     }
    }
+  }
   }
  }catch(e){fatal=signal.aborted?'cancelled':e.code||'run_interrupted';lastResult.stop_reason=fatal;append('หยุด: '+String(e.message||e).slice(0,200))}
  finally{
