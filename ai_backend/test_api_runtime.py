@@ -59,3 +59,8 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(json.loads(response.body)["model"],b.id)
             self.assertEqual(call.await_args_list[0].args[1:],call.await_args_list[1].args[1:])
         runtime.cooldown.clear()
+
+    def test_new_tool_contract(self):
+        for tool in ({"kind":"calculate","scope":"all","numerator":"hidden","denominator":"rows"},{"kind":"compare","scope":"file","topic":"all","hiddenOnly":False}):
+            self.assertTrue(runtime.plan_ok({"calls":[tool]}))
+        self.assertFalse(runtime.plan_ok({"calls":[{"kind":"calculate","scope":"all","numerator":"active_students","denominator":"rows"}]}))
