@@ -190,17 +190,26 @@ def validate(stage,text,user):
                 if reason not in {"shape","finding_shape","finding_text","evidence_shape","quote_shape","unknown_ref","quote_mismatch"}:reason="shape"
                 raise Failure("invalid_output_"+reason) from None
         if stage=="synthesis":
-            parts=json.loads(user)["parts"]
-            valid={r for p in parts for r in p["refs"]}
-            candidates={line.strip() for p in parts for line in p["answer"].splitlines() if re.search(r"\[B\d+:E\d+\]",line)}
-            lines=[line.strip() for line in text.splitlines() if line.strip()]
-            refs=set(re.findall(r"\[(B\d+:E\d+)\]",text))
-            if not refs or not refs<=valid or not 1<=len(lines)<=4 or len(set(lines))!=len(lines) or not set(lines)<=candidates:raise ValueError()
+            data=json.loads(user)
+            if "candidates" in data:
+                obj=parse(text)
+                allowed={c["id"] for c in data["candidates"]}
+                selected=obj.get("selected") if isinstance(obj,dict) and set(obj)=={"selected"} else None
+                if not isinstance(selected,list) or not 1<=len(selected)<=min(5,len(allowed)) or not all(type(x) is int and x in allowed for x in selected) or len(set(selected))!=len(selected):raise ValueError()
+                return json.dumps(obj)
+            else:
+                parts=json.loads(user)["parts"]
+                valid={r for p in parts for r in p["refs"]}
+                candidates={line.strip() for p in parts for line in p["answer"].splitlines() if re.search(r"\[B\d+:E\d+\]",line)}
+                lines=[line.strip() for line in text.splitlines() if line.strip()]
+                refs=set(re.findall(r"\[(B\d+:E\d+)\]",text))
+                if not refs or not refs<=valid or not 1<=len(lines)<=4 or len(set(lines))!=len(lines) or not set(lines)<=candidates:raise ValueError()
     except (ValueError,KeyError,TypeError,AttributeError):raise Failure("invalid_output") from None
     return text
 async def invoke(t,stage,system,user,max_tokens,diagnostic=False):
     quota_reserve(t)
-    json_mode=stage in {"plan","review","raw"}
+    selection=stage=="synthesis" and "candidates" in json.loads(user)
+    json_mode=stage in {"plan","review","raw"} or selection
     native=t.provider=="gemini" and os.getenv("WU_AI_GEMINI_PROTOCOL","native")=="native"
     if native:
         url="https://generativelanguage.googleapis.com/v1beta/models/"+t.model+":generateContent"
@@ -208,7 +217,7 @@ async def invoke(t,stage,system,user,max_tokens,diagnostic=False):
         config={"temperature":0.2,"maxOutputTokens":max_tokens}
         if json_mode:
             config["responseMimeType"]="application/json"
-            config["responseJsonSchema"]=schema_for(stage)
+            config["responseJsonSchema"]=obj_schema({"selected":arr_schema({"type":"integer"},1,5)}) if selection else schema_for(stage)
         if re.fullmatch(r"gemini-3\.[15]-flash-lite",t.model):config["thinkingConfig"]={"thinkingLevel":"MINIMAL"}
         body={"systemInstruction":{"parts":[{"text":system}]},"contents":[{"role":"user","parts":[{"text":user}]}],"generationConfig":config}
     else:
@@ -287,6 +296,8 @@ async def startup():
         for t in targets():
             if t.id not in certified and t.provider=="gemini":await certify(t)
     log.info("WU_RUNTIME_READY %s",json.dumps(sorted(certified)))
+def identified_allowed():
+    return os.getenv("WU_AI_PAID_PERSONAL_DATA_ALLOWED")=="1"
 def auth(request):
     secret=os.getenv("WU_AI_EDGE_SECRET","")
     return os.getenv("WU_AI_RUNTIME_ENABLED")=="1" and len(secret)>=32 and hmac.compare_digest(request.headers.get("X-WU-Edge-Secret",""),secret)
@@ -294,16 +305,22 @@ def auth(request):
 async def status(request:Request):
     if not auth(request):return JSONResponse({"detail":"Trusted gateway required"},403)
     models=[t.id for t in targets() if t.id in certified and t.provider=="gemini"]
-    return JSONResponse({"ready":bool(models),"models":models,"certified_candidates":sorted(certified),"quota_local":{t.id:quota_status(t) for t in targets() if t.provider=="gemini"}},200 if models else 503)
+    return JSONResponse({"ready":bool(models),"models":models,"certified_candidates":sorted(certified),"identified_allowed":identified_allowed(),"quota_local":{t.id:quota_status(t) for t in targets() if t.provider=="gemini"}},200 if models else 503)
 @router.post("/api/runtime-generate")
 async def generate(payload:Generate,request:Request):
     if not auth(request):return JSONResponse({"detail":"Trusted gateway required"},403)
     if [m.role for m in payload.messages]!=["system","user"]:return JSONResponse({"detail":"Invalid messages"},400)
     system,user=[m.content for m in payload.messages]
-    if payload.stage=="raw":
+    if payload.stage in {"raw","synthesis"}:
         try:
-            if json.loads(user).get("allow_identifiers") is not False:raise ValueError()
-        except (ValueError,AttributeError):return JSONResponse({"detail":"อนุญาตเฉพาะต้นฉบับที่ปกปิดตัวตนแล้ว"},400)
+            source=json.loads(user)
+            identified=source.get("allow_identifiers",False)
+            if type(identified) is not bool:raise ValueError()
+            if payload.stage=="raw" and "allow_identifiers" not in source:raise ValueError()
+            if identified and (not identified_allowed() or source.get("approved") is not True):
+                return JSONResponse({"detail":"โหมดข้อมูลจริงต้องใช้บริการที่ได้รับอนุญาตให้ประมวลผลข้อมูลส่วนบุคคลและยืนยันก่อนส่ง"},403)
+        except (ValueError,AttributeError):
+            return JSONResponse({"detail":"ข้อมูลการอนุญาตไม่ถูกต้อง"},400)
     eligible=[t for t in targets() if t.id in certified and t.id not in payload.exclude and t.provider=="gemini"]
     if not eligible:return JSONResponse({"detail":"ยังไม่มีโมเดลที่ผ่านการทดสอบและได้รับอนุญาตสำหรับงานนี้"},503)
     tried=[]

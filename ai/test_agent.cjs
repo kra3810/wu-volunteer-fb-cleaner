@@ -78,3 +78,20 @@ test('compare routes to the original evidence consent workflow',async()=>{
  assert.equal(r.action.kind,'raw_analysis');
  assert.equal(r.tools[0].kind,'compare');
 });
+
+test('one summary call selects important findings by immutable candidate ID',async()=>{
+ const {a,calls}=setup(['{"selected":[6,2]}']);
+ const batches=Array.from({length:6},(_,i)=>({index:i+1,mode:'agent',refs:['E1'],answer:'- ข้อมูลไม่ครบ '+(i+1)+' [E1]'}));
+ const r=await a.selectHighlights({question:'ตรวจ',approved:true,allow_identifiers:false,batches});
+ assert.equal(calls.length,1);
+ assert.match(r.answer,/ข้อมูลไม่ครบ 6 \[B6:E1\]/);
+ assert.equal(r.shown,2);assert.equal(r.totalFindings,6);
+ assert.equal(r.displayOnly,false);
+});
+test('summary fallback selects at most five verified items and prioritizes discrepancies',async()=>{
+ const {a}=setup(['{"selected":[999]}']);
+ const batches=Array.from({length:6},(_,i)=>({index:i+1,mode:'agent',refs:['E1'],answer:'- '+(i===5?'รหัสผิด':'ข้อมูลไม่ครบ')+' [E1]'}));
+ const r=await a.selectHighlights({question:'ตรวจ',batches});
+ assert.equal(r.shown,5);assert.equal(r.displayOnly,true);
+ assert.match(r.answer,/^- รหัสผิด \[B6:E1\]/);
+});

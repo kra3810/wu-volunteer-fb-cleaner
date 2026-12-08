@@ -194,7 +194,7 @@ function queueRaw(history,action,message,expected){
        'ตรวจพบ '+s.candidate_threads+' สายสนทนาที่เข้าข่าย จาก '+s.scanned_threads+' สายที่ค้นหา\n'+
        'เตรียมอ่าน '+s.selected_threads+' สาย แบ่งวิเคราะห์เป็น '+result.batches.length+' ชุด'+
        (notices.length?'\nข้อจำกัด: '+notices.join(' · '):'')+
-       '\nหากยืนยัน ระบบจะส่งข้อความต้นฉบับที่ปกปิดรหัสและชื่อที่ตรวจพบไปยัง Gemini เพื่อวิเคราะห์ การปกปิดอัตโนมัติอาจไม่ครบถ้วน โปรดตรวจตัวอย่างก่อนส่งและอย่าดำเนินการหากยังมีข้อมูลส่วนบุคคลหรือไม่มีสิทธิ์ส่งให้ผู้ให้บริการ AI',
+       '\nเลือกโหมดส่งข้อมูลด้านล่าง ระบบจะแสดงข้อค้นพบสำคัญพร้อมรหัสนักศึกษาและหลักฐานในสรุปเดียว โปรดตรวจข้อมูลและยืนยันว่ามีสิทธิ์ส่งก่อนเริ่มวิเคราะห์',
   rawPreview:result,rawResults:[],rawApproved:false,rawFailed:false,rawAllowIdentifiers:false,rawRoom:context().room,expected,privateSearch:true
  };
 }
@@ -204,8 +204,9 @@ function publishRawResult(msg,history,complete){
  if(!done)return;
  const items=msg.rawResults.map((item,i)=>({
   ...item,
+  aliases:msg.rawAllowIdentifiers?new Map():window.WUAIRaw.displayAliases(prepared,i),
   threads:prepared.batches[i].payload.threads.map(thread=>({
-   ref:thread.ref,checkedComments:thread.comments.length,total_comments:thread.total_comments,
+   ref:thread.ref,studentIds:[...new Set(thread.rows.map(row=>String(row.student_id||'').trim()).filter(id=>/^\d{8}$/.test(id)))],checkedComments:thread.comments.length,total_comments:thread.total_comments,
    checkedRows:thread.rows.length,total_rows:thread.total_rows,
    linked:thread.rows.filter(row=>row.source_ref!==null).length,
    unmatched:thread.unmatched_id_candidates.length
@@ -231,10 +232,10 @@ function publishRawResult(msg,history,complete){
 async function synthesizeRawBatches(msg,controller){
  const source=msg.rawPreview,results=msg.rawResults;
  const aiCount=results.filter(item=>item.mode==='agent').length;
- if(aiCount<2)return; // Never turn structural-only checks into semantic claims.
+ if(!aiCount)return;
  const batches=results.map((item,index)=>({
   index:index+1,mode:item.mode,
-  answer:String(item.answer||'').slice(0,2000),
+  answer:String(item.answer||''),
   refs:item.mode==='agent'?item.refs.filter(ref=>source.batches[index].refs.has(ref)):[]
  }));
  const question=window.WUAIRaw.payloadForApproval(source,0,msg.rawAllowIdentifiers).question.slice(0,1000);
@@ -243,20 +244,20 @@ async function synthesizeRawBatches(msg,controller){
   processed_threads:results.reduce((n,item)=>n+item.count,0),
   skipped_threads:source.summary.skipped_threads,
   truncated_threads:source.summary.truncated_threads,batches};
- const output=await window.WUAIAgent.synthesize(body,{signal:controller.signal,progress:modelProgress});
+ const output=await window.WUAIAgent.selectHighlights(body,{signal:controller.signal,progress:modelProgress});
  if(output.mode==='agent'&&typeof output.answer==='string'&&Array.isArray(output.refs)){
   const valid=new Set(batches.flatMap(batch=>batch.mode==='agent'?batch.refs.map(ref=>'B'+batch.index+':'+ref):[]));
-  if(!output.refs.length||!output.refs.every(ref=>valid.has(ref)))throw Error('ข้อสรุปไม่มีหลักฐานอ้างอิงที่ตรวจสอบได้');
+  if((!output.refs.length&&!output.no_findings)||!output.refs.every(ref=>valid.has(ref)))throw Error('ข้อสรุปไม่มีหลักฐานอ้างอิงที่ตรวจสอบได้');
   msg.rawSynthesis={
    answer:msg.rawAllowIdentifiers?output.answer:output.answer.replace(/(?<!\d)\d{7,16}(?!\d)/g,'[รหัสปกปิด]'),
-   refs:output.refs
+   refs:output.refs,displayOnly:!!output.displayOnly,totalFindings:output.totalFindings||0,shown:output.shown||0
   };
  }else{
   msg.rawSynthesisFailure=output.reason||'ยังไม่สามารถสังเคราะห์ข้อค้นพบได้';
  }
 }
 async function approveRaw(msg,allowIdentifiers=false){
- if(allowIdentifiers)throw Error("ไม่อนุญาตให้ส่งรหัสหรือชื่อจริงไปยัง API");
+ if(allowIdentifiers&&!window.WUAIDevice?.identifiedAllowed?.())throw Error("โหมดส่งข้อมูลจริงยังไม่เปิดใช้กับบริการนี้");
  const requestKey=key,history=chats.get(key);
  if(!history?.includes(msg)||!msg.rawPreview||pending.has(key))return;
  if(viewState()!==msg.expected){msg.rawState='มุมมองเปลี่ยนแล้ว กรุณาสั่งใหม่';msg.rawFailed=true;draw();return}
@@ -288,19 +289,36 @@ async function approveRaw(msg,allowIdentifiers=false){
   if(opened&&key===requestKey)draw();
   const hasFindings=msg.rawResults.some(item=>item.mode==='agent'&&item.refs.length);
   if(msg.rawResults.length>=2&&!hasFindings)publishRawResult(msg,history,true);
-  if(msg.rawResults.filter(item=>item.mode==='agent').length>=2&&hasFindings){
+  if(hasFindings){
    msg.rawState='กำลังสรุปประเด็นร่วมจากผลวิเคราะห์หลายชุด…';
    if(opened&&key===requestKey)draw();
    try{msg.rawSynthesisFailure=null;await synthesizeRawBatches(msg,controller)}
    catch(error){
-    msg.rawSynthesisFailure=error?.name==='TimeoutError'
-     ?'สรุปรวมเกินเวลาที่กำหนด แสดงผลรายชุดแทน'
-     :'สรุปรวมไม่ได้ · กดวิเคราะห์ต่อเพื่อลองสรุปรวมอีกครั้ง';
+    if(controller.signal.aborted)throw error;
+    const lines=[],refs=new Set();
+    msg.rawResults.forEach((item,i)=>{
+     if(item.mode!=='agent')return;
+     const valid=new Set(item.refs);
+     for(const line of String(item.answer||'').split('\n')){
+      if(!line.startsWith('- '))continue;
+      const citations=[...line.matchAll(/\[(E\d+)\]/g)].map(m=>m[1]);
+      if(!citations.length||citations.some(ref=>!valid.has(ref)))continue;
+      const rewritten=line.replace(/\[(E\d+)\]/g,(_,ref)=>{
+       const full='B'+(i+1)+':'+ref;refs.add(full);return '['+full+']';
+      });
+      lines.push(rewritten);
+     }
+    });
+    if(lines.length){
+     const top=lines.slice(0,5);
+     msg.rawSynthesis={answer:top.join('\n'),refs:[...new Set(top.flatMap(line=>[...line.matchAll(/\[(B\d+:E\d+)\]/g)].map(m=>m[1])))],displayOnly:true,totalFindings:lines.length,shown:top.length};
+     msg.rawSynthesisFailure=null;
+    }else msg.rawSynthesisFailure='สรุปรวมไม่ได้ · ผลรายชุดยังแสดงด้านล่าง';
    }
    if(chats.get(requestKey)!==history)return;
    publishRawResult(msg,history,!!msg.rawSynthesis);
   }
-  if(msg.rawResults.length>=2&&hasFindings&&!msg.rawSynthesis){msg.rawFailed=true;msg.rawState='วิเคราะห์รายชุดแล้ว แต่ยังสรุปรวมไม่สำเร็จ · กดวิเคราะห์ต่อ';}
+  if(hasFindings&&!msg.rawSynthesis){msg.rawFailed=true;msg.rawState='วิเคราะห์รายชุดแล้ว แต่ยังสรุปรวมไม่สำเร็จ · กดวิเคราะห์ต่อ';}
   else{msg.rawPreview=null;msg.rawState=null;}
  }catch(err){
   if(chats.get(requestKey)!==history)return;
@@ -318,6 +336,34 @@ function rawButton(label,fn){
 }
 function renderRawReport(bubble,msg){
  const report=msg.rawReport;
+ // Resolve source references locally for display only. Never attribute a finding to
+ // every student in a multi-person thread; the IDs are navigation context.
+ const idsFor=(item,ref)=>item?.threads?.find(t=>t.ref===ref)?.studentIds||[];
+ const labelFor=(item,ref)=>{
+  const ids=idsFor(item,ref);
+  const source=item?.sourceRefs?.get(ref);
+  return ids.length?'รหัสในสาย '+ids.join(', '):source?.thread?'สายสนทนา '+source.thread:'หลักฐาน '+ref;
+ };
+ const display=(text,item)=>String(text||'').split('\n').map(line=>{
+  const citations=[...line.matchAll(/\[(?:B(\d+):)?(E\d+)\]/g)];
+  const known=new Map();
+  for(const [,batch,ref] of citations){
+   const target=batch?report.items[Number(batch)-1]:item;
+   for(const [alias,id] of Object.entries(target?.aliases?.get(ref)||{})){
+    if(!known.has(alias))known.set(alias,new Set());
+    known.get(alias).add(id);
+   }
+  }
+  const restored=line.replace(/\[(?:รหัส|บุคคล) \d+\]/g,alias=>{
+   const ids=known.get(alias);return ids?.size===1?'รหัส '+[...ids][0]:alias;
+  });
+  return restored.replace(/\[(?:B(\d+):)?(E\d+)\]/g,(all,batch,ref)=>{
+   const target=batch?report.items[Number(batch)-1]:item;
+   if(!target)return all;
+   const source=target.sourceRefs?.get(ref);
+   return '('+labelFor(target,ref)+')';
+  });
+ }).join('\n');
  bubble.classList.add('wu-ai-report-message');
  const header=document.createElement('div');
  header.className='wu-ai-report-header';
@@ -371,12 +417,15 @@ function renderRawReport(bubble,msg){
   const section=document.createElement('section');
   section.className='wu-ai-report-synthesis';
   const heading=document.createElement('strong');
-  heading.textContent='สรุปประเด็นร่วมจาก AI ผ่าน API';
+  heading.textContent='ประเด็นสำคัญที่ควรตรวจสอบก่อน';
   section.appendChild(heading);
   const answer=document.createElement('div');
   answer.className='wu-ai-report-answer';
-  formatAnswer(answer,report.synthesis.answer);
+  formatAnswer(answer,display(report.synthesis.answer));
   section.appendChild(answer);
+  const summaryNote=document.createElement('p');summaryNote.className='wu-ai-report-subnote';
+  summaryNote.textContent=(report.synthesis.totalFindings?'แสดง '+report.synthesis.shown+' จาก '+report.synthesis.totalFindings+' ข้อค้นพบ · ':'')+(report.synthesis.displayOnly?'จัดลำดับจากผลวิเคราะห์ที่มีหลักฐานโดยระบบ':'คัดเลือกโดย AI จากผลทุกชุด');
+  section.appendChild(summaryNote);
   const links=document.createElement('div');
   links.className='wu-ai-raw-controls';
   for(const citation of report.synthesis.refs){
@@ -385,13 +434,13 @@ function renderRawReport(bubble,msg){
    const item=report.items[Number(match[1])-1];
    const original=item?.sourceRefs.get(match[2]);
    if(!original)continue;
-   links.appendChild(rawButton('หลักฐาน '+citation,()=>{
+   links.appendChild(rawButton(idsFor(item,match[2]).length?'เปิดหลักฐาน · '+labelFor(item,match[2]):'หลักฐาน '+citation,()=>{
     if(context().room===msg.evidenceRoom&&typeof openFbPopup==='function')
      openFbPopup(original.file,original.thread);
    }));
   }
   section.appendChild(links);
-  bubble.appendChild(section);
+  bubble.insertBefore(section,stats);
  }else if(report.synthesisFailure){
   const note=document.createElement('p');
   note.className='wu-ai-report-subnote';
@@ -402,13 +451,13 @@ function renderRawReport(bubble,msg){
  // Show brief per-batch highlights without pretending they are a verified
  // cross-batch conclusion. The full cited answer stays under its batch.
  const highlights=report.items.flatMap((item,i)=>{
-  if(item.mode!=='agent')return [];
+  if(item.mode!=='agent'||!item.refs.length)return [];
   const line=String(item.answer).split('\n')
    .map(text=>text.replace(/^[\s*•\-0-9.()]+/,'').replace(/\*\*/g,'').trim())
    .find(text=>text.length>=12&&!/^(?:ข้อจำกัด|หมายเหตุ|ผลตรวจ|ผลการวิเคราะห์|สรุปผล)$/i.test(text));
-  return line?[{index:i+1,text:line.length>145?line.slice(0,145)+'…':line}]:[];
+  return line?[{index:i+1,text:display(line,item)}]:[];
  }).slice(0,3);
- if(highlights.length){
+ if(highlights.length&&!report.synthesis?.answer){
   const section=document.createElement('div');section.className='wu-ai-report-highlights';
   const heading=document.createElement('strong');heading.textContent='ประเด็นจาก AI ผ่าน API (ยังต้องตรวจหลักฐาน)';
   section.appendChild(heading);
@@ -419,10 +468,12 @@ function renderRawReport(bubble,msg){
   bubble.appendChild(section);
  }
 
- const detailsTitle=document.createElement('div');
+ const allDetails=document.createElement('details');
+ allDetails.className='wu-ai-report-batch';
+ const detailsTitle=document.createElement('summary');
  detailsTitle.className='wu-ai-report-section-title';
- detailsTitle.textContent='รายละเอียดรายชุด (กดเพื่อขยาย)';
- bubble.appendChild(detailsTitle);
+ detailsTitle.textContent='ดูรายละเอียดทุกชุด ('+report.items.length+' ชุด)';
+ allDetails.appendChild(detailsTitle);bubble.appendChild(allDetails);
  report.items.forEach((item,i)=>{
   const section=document.createElement('details');
   section.className='wu-ai-report-batch';
@@ -432,7 +483,7 @@ function renderRawReport(bubble,msg){
   const body=document.createElement('div');body.className='wu-ai-report-batch-body';
   if(item.mode==='agent'){
    const answer=document.createElement('div');answer.className='wu-ai-report-answer';
-   formatAnswer(answer,item.answer);
+   formatAnswer(answer,display(item.answer,item));
    body.appendChild(answer);
   }else{
    const reason=String(item.answer).split('\n').find(line=>line.startsWith('สาเหตุที่ไม่ได้ใช้ AI ผ่าน API:'));
@@ -451,38 +502,40 @@ function renderRawReport(bubble,msg){
    const links=document.createElement('div');links.className='wu-ai-raw-controls';
    for(const ref of item.refs){
     const source=item.sourceRefs.get(ref);
-    if(source)links.appendChild(rawButton('หลักฐาน '+ref,()=>{if(context().room===msg.evidenceRoom&&typeof openFbPopup==='function')openFbPopup(source.file,source.thread)}));
+    if(source)links.appendChild(rawButton(idsFor(item,ref).length?'เปิดหลักฐาน · '+labelFor(item,ref):'หลักฐาน '+ref,()=>{if(context().room===msg.evidenceRoom&&typeof openFbPopup==='function')openFbPopup(source.file,source.thread)}));
    }
    body.appendChild(links);
   }
-  section.appendChild(body);bubble.appendChild(section);
+  section.appendChild(body);allDetails.appendChild(section);
  });
  const footer=document.createElement('p');footer.className='wu-ai-report-footer';
  footer.textContent=report.identified
   ?'การวิเคราะห์นี้ได้รับอนุญาตให้ส่งข้อมูลระบุตัวตนจริงแล้ว'
-  :'การวิเคราะห์ผ่าน API ใช้ข้อมูลที่ปกปิดรหัสและชื่อที่ตรวจพบ';
+  :'API ใช้ข้อมูลที่ปกปิดตัวตน รหัสที่ AI ระบุจะถูกแปลงกลับจากหลักฐานในเบราว์เซอร์ รหัสในสายหลักฐานอาจมีหลายคน ไม่ได้แปลว่าทุกคนมีปัญหา';
  bubble.appendChild(footer);
 }
 function renderRawExtras(bubble,msg){
  if(msg.rawPreview){
   const preview=msg.rawPreview;
+  const actualAllowed=!!window.WUAIDevice?.identifiedAllowed?.();
+  const actual=msg.rawApproved?msg.rawAllowIdentifiers:!!msg.rawUseActual&&actualAllowed;
   const details=document.createElement('details');
   details.className='wu-ai-raw-preview';
   const summary=document.createElement('summary');
   summary.textContent='ตรวจข้อมูลที่จะวิเคราะห์ ('+preview.batches.length+' ชุด)';
   details.appendChild(summary);
   const note=document.createElement('p');
-  note.textContent='โหมดปกปิดจะเปลี่ยนรหัสและชื่อที่ระบบตรวจพบเป็นชื่อแทน แต่ข้อความอิสระอาจยังมีข้อมูลส่วนบุคคล ข้อมูลไม่ถูกส่งไปยังบริการ AI ภายนอก';
+  note.textContent=actual?'โหมดข้อมูลจริง: ข้อความ ชื่อ และรหัสจะถูกส่งไปยังบริการ AI เมื่อยืนยัน':'โหมด Free Tier: ใช้รหัสแทนที่คงความสัมพันธ์เดิมและแปลงกลับในหน้าเว็บ ข้อความอิสระอาจยังมีข้อมูลส่วนบุคคล โปรดตรวจและไม่ส่งข้อมูลที่มีข้อจำกัด';
   details.appendChild(note);
   preview.batches.forEach((batch,i)=>{
    const item=document.createElement('details');
    const label=document.createElement('summary');
-   label.textContent='ชุด '+(i+1)+' · '+batch.payload.threads.length+' สาย (ปกปิดตัวตน)';
+   label.textContent='ชุด '+(i+1)+' · '+batch.payload.threads.length+' สาย ('+(actual?'ข้อมูลจริง':'ปกปิดตัวตน')+')';
    item.appendChild(label);
    item.addEventListener('toggle',()=>{
     if(item.open&&!item.querySelector('pre')){
      const code=document.createElement('pre');
-     code.textContent=JSON.stringify(window.WUAIRaw.payloadForApproval(preview,i,false),null,2);
+     code.textContent=JSON.stringify(window.WUAIRaw.payloadForApproval(preview,i,actual),null,2);
      item.appendChild(code);
     }
    });
@@ -494,12 +547,20 @@ function renderRawExtras(bubble,msg){
    if(msg.rawApproved){
     controls.append(rawButton('วิเคราะห์ต่อ',()=>approveRaw(msg,msg.rawAllowIdentifiers)));
    }else{
+    if(actualAllowed){
+     const toggle=rawButton(actual?'เปลี่ยนเป็นโหมดปกปิด':'เลือกโหมดส่งข้อมูลจริง',()=>{msg.rawUseActual=!actual;draw()});
+     controls.append(toggle);
+    }else{
+     const info=document.createElement('p');info.className='wu-ai-report-subnote';
+     info.textContent='โหมดส่งข้อมูลจริงยังไม่เปิด: Gemini Free Tier ไม่อนุญาตให้ส่งข้อมูลส่วนบุคคล';
+     bubble.appendChild(info);
+    }
     const outboundPreview=document.createElement('details');
-    const previewHeading=document.createElement('summary');previewHeading.textContent='ตรวจข้อความที่จะส่งไป API (ปกปิดแล้ว)';outboundPreview.appendChild(previewHeading);
+    const previewHeading=document.createElement('summary');previewHeading.textContent=actual?'ตรวจข้อมูลจริงที่จะส่งไป API':'ตรวจข้อมูลที่ปกปิดแล้วก่อนส่ง';outboundPreview.appendChild(previewHeading);
     const previewText=document.createElement('pre');previewText.style.whiteSpace='pre-wrap';previewText.style.maxHeight='260px';previewText.style.overflow='auto';
-    outboundPreview.addEventListener('toggle',()=>{if(outboundPreview.open&&!previewText.textContent){previewText.textContent=preview.batches.map((_,i)=>JSON.stringify(window.WUAIRaw.payloadForApproval(preview,i,false),null,2)).join('\n\n')}});
+    outboundPreview.addEventListener('toggle',()=>{if(outboundPreview.open&&!previewText.textContent){previewText.textContent=preview.batches.map((_,i)=>JSON.stringify(window.WUAIRaw.payloadForApproval(preview,i,actual),null,2)).join('\n\n')}});
     outboundPreview.appendChild(previewText);bubble.appendChild(outboundPreview);
-    controls.append(rawButton('ยืนยันส่งข้อมูลที่ปกปิดแล้วไป Gemini',()=>approveRaw(msg,false)));
+    controls.append(rawButton(actual?'อนุญาตส่งข้อมูลจริง (ยืนยันว่ามีสิทธิ์)':'อนุญาตวิเคราะห์และแสดงรหัสจริงในผลสรุป',()=>approveRaw(msg,actual)));
 
    }
    controls.append(rawButton('ยกเลิก',()=>{msg.rawPreview=null;msg.rawState='ยกเลิกการวิเคราะห์แล้ว';draw()}));

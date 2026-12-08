@@ -175,12 +175,11 @@ function collect(c,request,message){
 // Explicit consent: by default use stable aliases instead of student IDs/names.
 // The source is still kept in this browser for evidence links; masking affects only
 // the outbound request to Gemini.
-function payloadForApproval(prepared,batchIndex,allowIdentifiers=false){
+function maskBatch(prepared,batchIndex){
  const batch=prepared?.batches?.[batchIndex];
  if(!batch)throw Error('Evidence batch not found');
  const payload=JSON.parse(JSON.stringify(batch.payload));
- payload.allow_identifiers=!!allowIdentifiers;
- if(allowIdentifiers)return payload;
+ payload.allow_identifiers=false;
 
  const ids=new Map(),people=new Map(),nameMap=new Map();
  const all=prepared.batches.flatMap(b=>b.payload.threads);
@@ -193,7 +192,18 @@ function payloadForApproval(prepared,batchIndex,allowIdentifiers=false){
    if(personKey&&!people.has(personKey))people.set(personKey,'[บุคคล '+(people.size+1)+']');
    const alias=people.get(personKey)||'[บุคคลไม่ระบุ]';
    for(const value of [full,normalize(row.name),normalize(row.surname)]){
-    if(value.length>=2&&!nameMap.has(value))nameMap.set(value,alias);
+    if(value.length>=2){
+     if(!nameMap.has(value))nameMap.set(value,alias);
+     else if(nameMap.get(value)!==alias)nameMap.set(value,'[บุคคลไม่ระบุ]');
+    }
+   }
+  }
+ }
+ // Register all numeric identifiers before masking any batch; aliases remain stable.
+ for(const thread of all){
+  for(const comment of thread.comments){
+   for(const token of normalize(comment.text).match(/(?<!\d)\d{7,16}(?!\d)/g)||[]){
+    if(!ids.has(token))ids.set(token,'[รหัส '+(ids.size+1)+']');
    }
   }
  }
@@ -228,8 +238,31 @@ function payloadForApproval(prepared,batchIndex,allowIdentifiers=false){
   // This schema only accepts real 8-digit candidates. Do not send them in masked mode.
   thread.unmatched_id_candidates=[];
  }
- return payload;
+ const aliases=new Map();
+ for(const [id,alias] of ids)if(/^\d{8}$/.test(id))aliases.set(alias,id);
+ for(const [id,alias] of people)if(/^\d{8}$/.test(id))aliases.set(alias,id);
+ return {payload,aliases};
 }
-window.WUAIRaw={evidenceIntent,intent,collect,payloadForApproval};
+function payloadForApproval(prepared,batchIndex,allowIdentifiers=false){
+ if(allowIdentifiers){
+  const batch=prepared?.batches?.[batchIndex];
+  if(!batch)throw Error('Evidence batch not found');
+  return {...JSON.parse(JSON.stringify(batch.payload)),allow_identifiers:true,approved:true};
+ }
+ return {...maskBatch(prepared,batchIndex).payload,approved:true};
+}
+// Display-only identity mapping. Never include aliases or real IDs in API payloads.
+function displayAliases(prepared,batchIndex){
+ const {payload,aliases}=maskBatch(prepared,batchIndex);
+ const byRef=new Map();
+ for(const thread of payload.threads){
+  const text=JSON.stringify(thread);
+  const found={};
+  for(const [alias,id] of aliases)if(text.includes(alias))found[alias]=id;
+  byRef.set(thread.ref,found);
+ }
+ return byRef;
+}
+window.WUAIRaw={evidenceIntent,intent,collect,payloadForApproval,displayAliases};
 
 })();

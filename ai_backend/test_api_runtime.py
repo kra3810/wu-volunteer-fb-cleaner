@@ -85,3 +85,21 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(response.status_code,200)
             self.assertEqual(call.await_count,2)
             self.assertEqual(call.await_args.args[3],body)
+
+    def test_synthesis_selection_cannot_invent_candidate(self):
+        body=json.dumps({"candidates":[{"id":1,"text":"finding"},{"id":2,"text":"finding 2"}]})
+        self.assertEqual(json.loads(runtime.validate("synthesis",'{"selected":[2,1]}',body)),{"selected":[2,1]})
+        for bad in ('{"selected":[99]}','{"selected":[1,1]}','{"selected":[true]}'):
+            with self.assertRaises(runtime.Failure):runtime.validate("synthesis",bad,body)
+    def test_real_identifiers_require_config_and_explicit_approval(self):
+        t=runtime.Target("gemini","gemini-3.5-flash-lite","fake")
+        def payload(approved):
+            return runtime.Generate(messages=[{"role":"system","content":"sys"},{"role":"user","content":json.dumps({"allow_identifiers":True,"approved":approved,"threads":[]})}],stage="raw")
+        runtime.cooldown.clear()
+        with patch.object(runtime,"auth",return_value=True),patch.object(runtime,"targets",return_value=[t]),patch.object(runtime,"certified",{t.id}),patch.object(runtime,"invoke",AsyncMock(return_value='{"findings":[],"limitations":["no evidence"]}')) as invoke:
+            with patch.dict(runtime.os.environ,{"WU_AI_PAID_PERSONAL_DATA_ALLOWED":"0"}):
+                self.assertEqual(asyncio.run(runtime.generate(payload(True),None)).status_code,403)
+            with patch.dict(runtime.os.environ,{"WU_AI_PAID_PERSONAL_DATA_ALLOWED":"1"}):
+                self.assertEqual(asyncio.run(runtime.generate(payload(False),None)).status_code,403)
+                self.assertEqual(asyncio.run(runtime.generate(payload(True),None)).status_code,200)
+            self.assertEqual(invoke.await_count,1)
