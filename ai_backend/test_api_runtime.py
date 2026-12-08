@@ -203,3 +203,12 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(runtime.model_availability(a)["reason"],"local_rpm")
             self.assertFalse(runtime.model_availability(a)["available"])
             self.assertGreater(runtime.model_availability(a)["retry_in_seconds"],0)
+
+    def test_raw_time_budget_is_longer_but_total_request_is_bounded(self):
+        self.assertEqual(runtime.attempt_timeout("raw",48),28)
+        self.assertEqual(runtime.attempt_timeout("raw",48,repair=True),20)
+        self.assertEqual(runtime.attempt_timeout("raw",19),19)
+        self.assertEqual(runtime.attempt_timeout("plan",48),15)
+        self.assertEqual(runtime.attempt_timeout("review",48,repair=True),12)
+        self.assertEqual(runtime.attempt_timeout("raw",-1),0)
+        self.assertLess(runtime.REQUEST_DEADLINE+3,55)

@@ -16,6 +16,13 @@ cooldown={}
 cooldown_reason={}
 RUNTIME_INSTANCE=uuid.uuid4().hex
 RUNTIME_PROTOCOL=2
+# Edge and benchmark clients allow 55 seconds; reserve time for the gate and transport.
+REQUEST_DEADLINE=48
+STAGE_TIMEOUTS={"raw":28,"synthesis":22,"plan":15,"review":15,"answer":15}
+def attempt_timeout(stage,remaining,repair=False):
+    cap=STAGE_TIMEOUTS[stage]
+    if repair:cap=min(cap,20 if stage=="raw" else 12)
+    return min(cap,max(0,remaining))
 gate=asyncio.Lock()
 # Local guard; provider quotas are shared across all clients of the project.
 LIMITS={"gemini-3.5-flash-lite":(12,450),"gemini-3.1-flash-lite":(12,450),"gemini-3.6-flash":(4,18)}
@@ -231,7 +238,8 @@ async def invoke(t,stage,system,user,max_tokens,diagnostic=False):
         body={"model":t.model,"messages":[{"role":"system","content":system},{"role":"user","content":user}],"temperature":0.2,"max_tokens":max_tokens}
         if json_mode:body["response_format"]={"type":"json_object"}
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(18,connect=5),follow_redirects=False) as c:res=await c.post(url,headers=headers,json=body)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30 if stage=="raw" else 24 if stage=="synthesis" else 18,connect=5),follow_redirects=False) as c:res=await c.post(url,headers=headers,json=body)
+    except httpx.TimeoutException:raise Failure("timeout",15) from None
     except httpx.RequestError:raise Failure("network",15) from None
     if res.status_code!=200:
         if res.status_code==429:
@@ -423,8 +431,16 @@ async def generate(payload:Generate,request:Request):
         await asyncio.wait_for(gate.acquire(),timeout=3)
     except asyncio.TimeoutError:
         return unavailable_response(["busy"],detail="AI กำลังประมวลผลคำขออื่น กรุณาลองใหม่")
+    deadline=time.monotonic()+REQUEST_DEADLINE
+    async def invoke_bounded(t,system_text,repair=False):
+        remaining=attempt_timeout(payload.stage,deadline-time.monotonic(),repair)
+        if remaining<2:raise Failure("request_deadline")
+        return await asyncio.wait_for(invoke(t,payload.stage,system_text,user,payload.max_tokens),timeout=remaining)
     try:
         for t in eligible:
+            if deadline-time.monotonic()<2:
+                failures.append("request_deadline")
+                break
             state=model_availability(t)
             if not state["available"]:
                 blocked[t.id]=state
@@ -433,14 +449,14 @@ async def generate(payload:Generate,request:Request):
             tried.append(t.id)
             try:
                 try:
-                    text=await asyncio.wait_for(invoke(t,payload.stage,system,user,payload.max_tokens),timeout=15)
+                    text=await invoke_bounded(t,system)
                 except Failure as first:
                     if not ((payload.stage=="raw" and first.reason.startswith("raw_invalid_output")) or (payload.stage in {"plan","review"} and first.reason==payload.stage+"_invalid_output")):raise
                     log.info("WU_RUNTIME_REPAIR %s %s",t.id,first.reason)
                     correction="\nผลก่อนหน้าไม่ผ่านการตรวจสอบ: "+first.reason+". ส่ง JSON ที่ตรง schema เท่านั้น อ้าง ref ของ thread หรือ comment ที่มีจริง คัดลอกข้อความสั้นๆ ต่อเนื่อง 2-350 ตัวอักษรจาก comments.text เท่านั้น ไม่คัดจาก rows ไม่ใส่จุดไข่ปลา หากไม่มีหลักฐานให้ findings=[] พร้อมข้อจำกัด."
                     if payload.stage in {"plan","review"}:
-                        correction='\nPrevious response failed validation. Return exactly the required JSON object. For search use {"kind":"search","query":"ทีม65 คะแนน0","filter":"all"}; for opening one numeric team use number with field=team and integer value. No extra keys. For review use existing tool evidence and do not repeat executed tools.'
-                    text=await asyncio.wait_for(invoke(t,payload.stage,system+correction,user,payload.max_tokens),timeout=12)
+                        correction='\nPrevious response failed validation. Return exactly the required JSON object. For search use {"kind":"search","query":"ทีม65 คะแนน0","filter":"all"}; for opening one numeric team use number with field=team and integer value. For combined row conditions, use {"kind":"query","scope":"all","conditions":[{"field":"hidden","op":"eq","value":true},{"field":"duplicate","op":"eq","value":false}],"group":"none"}. A query condition must use field, op, value with the correct JSON types (true/false, not strings). These are schema examples, not answers; choose conditions only from the actual question. No extra keys. For review use existing tool evidence and do not repeat executed tools.'
+                    text=await invoke_bounded(t,system+correction,repair=True)
                 return JSONResponse({**runtime_meta(),"text":text,"model":t.id,"attempted":tried})
             except asyncio.TimeoutError:
                 cooldown[t.id]=time.monotonic()+15
