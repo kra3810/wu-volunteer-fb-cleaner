@@ -70,8 +70,8 @@ async function run(mode){
  controller=new AbortController();const signal=controller.signal;
  const suite=resume?previous.suite:mode,live=suite!=='mock',budget={used:0,limit:suite==='smoke'?4:40,next:0};
  const config={signal},results=resume?previous.results.map(r=>({model:r.model,items:r.items.filter(x=>x.pass===true)})):[];
- byId('results').textContent='';byId('download').disabled=true;buttonState(true);
- lastResult={mode:live?'live':'mock',suite,synthetic_only:true,gateway_requests:0,cancelled:false,results};
+ byId('results').textContent='Benchmark '+BENCHMARK_VERSION+'\n';byId('download').disabled=true;buttonState(true);
+ lastResult={benchmark_version:BENCHMARK_VERSION,mode:live?'live':'mock',suite,synthetic_only:true,gateway_requests:0,cancelled:false,results};
  const selected=cases.filter(c=>live?!c.mockOnly&&(suite!=='smoke'||c.id==='count'||c.id==='calculate'):true);
  const selectedModel=byId('model').value||'all';
  try{

@@ -14,11 +14,23 @@ const rows=Array.from({length:8},(_,i)=>({
  team:[1,1,2,2,2,3,3,5][i],sequence:[1,2,3,4,4,5,6,8][i],
  category:i%2?'กตัญญู':'ใจอาสา',missing_id:false,missing_name:i===7,missing_surname:false,missing_category:false
 }));
-const snapshot={scope:'selected_file',features:rows,view_features:rows,
- groups:{all:{rows:8,valid_ids:7,active_students:4,active:5,hidden:3,duplicates:1,incomplete:1,replies:1}},
- view:{rows:8,valid_ids:7,active_students:4,active:5,hidden:3,duplicates:1,incomplete:1,replies:1},
+// Match every group available in WUAIData.snapshot. Counts remain independently
+// checked by the benchmark's fixed expected answers.
+function describeFixture(group){
+ const ids=items=>new Set(items.filter(r=>r.valid&&r.student_ref!=null).map(r=>r.student_ref)).size;
+ const categories={},missing={id:0,name:0,surname:0,category:0};
+ for(const r of group){
+  categories[r.category]=(categories[r.category]||0)+1;
+  for(const k of Object.keys(missing))if(r['missing_'+k])missing[k]++;
+ }
+ return {rows:group.length,valid_ids:ids(group),active_students:ids(group.filter(r=>r.active)),active:group.filter(r=>r.active).length,hidden:group.filter(r=>r.hidden).length,duplicates:group.filter(r=>r.duplicate).length,incomplete:group.filter(r=>r.incomplete&&!r.duplicate).length,replies:group.filter(r=>r.reply).length,categories,missing};
+}
+const snapshot={scope:'selected_file',mode:'sequence',file_count:1,truncated:false,features:rows,view_features:rows,
+ groups:{all:describeFixture(rows),active:describeFixture(rows.filter(r=>r.active)),hidden:describeFixture(rows.filter(r=>r.hidden)),duplicate:describeFixture(rows.filter(r=>r.duplicate)),incomplete:describeFixture(rows.filter(r=>r.incomplete))},
+ view:describeFixture(rows),
  observations:{substitutes:1,missings:1,withoutImage:0,multiCategories:0},
  audit:[{teams:{highest:5,missing:1,examples:[4]},sequences:{highest:8,missing:1,examples:[7]},duplicate_sequence_count:1,duplicate_sequence_examples:[4]}]};
+const BENCHMARK_VERSION='2.1-fixture-parity';
 const source={question:'วิเคราะห์ข้อความต้นฉบับทั้งหมดว่ามีปัญหาอะไรบ้าง',topic:'all',scope:'file',allow_identifiers:false,approved:true,scanned_threads:3,candidate_threads:3,partial:false,threads:[
  {ref:'E1',comments:[{ref:'E1C1',text:'ขอแจ้งเปลี่ยนผู้เข้าร่วมจาก [บุคคล 1] เป็น [บุคคล 2]'}],rows:[{student_id:'[รหัส 1]',source_ref:'E1C1'}],total_comments:1,total_rows:1,unmatched_id_candidates:[]},
  {ref:'E2',comments:[{ref:'E2C1',text:'ขอแก้ประเภทกิจกรรมเป็นกตัญญู'}],rows:[{category:'ใจอาสา',source_ref:'E2C1'}],total_comments:1,total_rows:1,unmatched_id_candidates:[]},
@@ -189,10 +201,10 @@ async function main(){
   }
   results.push({model,passed:items.filter(x=>x.pass===true).length,failed:items.filter(x=>x.pass===false).length,skipped:items.filter(x=>x.pass===null).length,api_requests:items.reduce((n,x)=>n+x.api_requests,0),items});
  }
- const output={mode:live?'live':'mock',synthetic_only:true,generated_at:new Date().toISOString(),gateway_requests:live?budget.used:0,runtime_revision:config?.revision||null,results};
+ const output={benchmark_version:BENCHMARK_VERSION,mode:live?'live':'mock',synthetic_only:true,generated_at:new Date().toISOString(),gateway_requests:live?budget.used:0,runtime_revision:config?.revision||null,results};
  const reportPath=args.find(x=>x.startsWith('--out='))?.slice(6);if(reportPath)fs.writeFileSync(reportPath,json(output)+'\n',{mode:0o600});
  console.log(JSON.stringify(output,null,2));
  if(results.some(r=>r.failed||r.skipped))process.exitCode=1;
 }
 if(require.main===module)main().catch(e=>{console.error('Benchmark blocked:',e.message);process.exitCode=2});
-module.exports={cases,execute};
+module.exports={cases,execute,snapshot,rows};

@@ -119,3 +119,27 @@ test('schema-invalid model output is not misclassified as an availability failur
  assert.equal(vm.runInContext("responseError(503,{reasons:['plan_invalid_output']}).infrastructure",h.ctx),false);
  assert.equal(vm.runInContext("responseError(503,{reasons:['http_503']}).infrastructure",h.ctx),true);
 });
+
+test('benchmark fixture aggregates match production describe for every scope',()=>{
+ const {snapshot,rows}=require('./benchmark.cjs');
+ const ctx={window:{}};vm.createContext(ctx);vm.runInContext(fs.readFileSync(path.join(root,'ai/data.js'),'utf8'),ctx);
+ const data=rows.map(r=>({'รหัสนักศึกษา':'SYN-'+r.student_ref,'ชื่อ':r.missing_name?'':'synthetic','นามสกุล':'test','ประเภทงาน':r.category,'ทีม':r.team,'ลำดับที่':r.sequence,'สถานะ':r.reply?'เม้นย่อย':'',isIdValid:r.valid,isFaded:r.hidden,isDuplicateInstance:r.duplicate}));
+ const groups={all:data,active:data.filter(r=>!r.isFaded&&!r.isDuplicateInstance),hidden:data.filter(r=>r.isFaded),duplicate:data.filter(r=>r.isDuplicateInstance),incomplete:data.filter(r=>!r.isDuplicateInstance&&!r['ชื่อ'])};
+ for(const [scope,group] of Object.entries(groups))assert.deepEqual(snapshot.groups[scope],JSON.parse(JSON.stringify(ctx.window.WUAIData.describe(group))),scope);
+});
+test('replay the exact legitimate count plan from live Gemini without using API',async()=>{
+ const {cases,execute}=require('./benchmark.cjs');
+ const c={...cases.find(x=>x.id==='count'),mock:['{"calls":[{"kind":"count","scope":"active","metric":"active_students"}]}']};
+ const r=await execute(c,{live:false,model:'mock'});assert.equal(r.pass,true,r.error);
+});
+test('browser smoke accepts active-scope count and emits version metadata',async()=>{
+ const h=setup(async(url,opts)=>{
+  if(url.endsWith('status'))return statusReply();
+  const b=JSON.parse(opts.body),model=models.find(x=>!b.exclude.includes(x));
+  const q=JSON.parse(b.messages[1].content).question;
+  const tool=q.includes('เปอร์เซ็นต์')?{kind:'calculate',scope:'all',numerator:'hidden',denominator:'rows'}:{kind:'count',scope:'active',metric:'active_students'};
+  return {ok:true,status:200,json:async()=>({model,runtime_instance:'instance-a',text:JSON.stringify({calls:[tool]})})};
+ });
+ const r=await h.run('smoke');
+ assert.equal(r.benchmark_version,'2.1-fixture-parity');assert.deepEqual(r.results.map(x=>x.passed),[2,2]);
+});
