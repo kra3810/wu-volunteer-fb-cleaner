@@ -45,37 +45,50 @@ function page({next='/',message='',status=200,logout=false,remember=true,documen
  const html=`<!doctype html>
 <html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Facebook Comment Clean &amp; Export</title>
 <style>
-#wu-access-modal{--card:#fff;--text:#334155;--muted:#64748b;--line:#cbd5e1;--field:#f8fafc;--accent:#4f46e5;--tint:#eef2ff;--err:#b91c1c;--errbg:#fef2f2;position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;padding:24px;background:rgba(15,23,42,.40);backdrop-filter:blur(4px);overflow:auto;color:var(--text);font:16px/1.55 Sarabun,"Noto Sans Thai",system-ui,sans-serif;box-sizing:border-box}
-.dark #wu-access-modal{--card:#1e293b;--text:#f8fafc;--muted:#94a3b8;--line:#475569;--field:#0f172a;--accent:#818cf8;--tint:#312e81;--err:#fca5a5;--errbg:#450a0a}
+#wu-access-modal{--card:#fff;--text:#17233b;--muted:#52637b;--line:#dbe3f0;--field:#f8fafc;--accent:#4f46e5;--tint:#eef2ff;--err:#b91c1c;--errbg:#fef2f2;--glass:rgba(242,245,252,.87);--head:#f4f5ff;position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;padding:24px;background:var(--glass);backdrop-filter:blur(48px) saturate(.65);-webkit-backdrop-filter:blur(48px) saturate(.65);overflow:auto;color:var(--text);font:16px/1.55 Sarabun,"Noto Sans Thai",system-ui,sans-serif;box-sizing:border-box}
+.dark #wu-access-modal{--card:#182235;--text:#f1f5ff;--muted:#a2b1c9;--line:#34425c;--field:#101a2b;--accent:#a5a5ff;--tint:#292c50;--err:#fca5a5;--errbg:#3d2330;--glass:rgba(10,16,32,.88);--head:#222d49}
 #wu-access-modal *{box-sizing:border-box}
-#wu-access-modal .card{width:min(100%,384px);border-radius:16px;background:var(--card);padding:24px;box-shadow:0 25px 50px -12px rgba(15,23,42,.35);animation:wu-access-appear .24s ease-out}
-@keyframes wu-access-appear{from{opacity:0;transform:translateY(5px) scale(.96)}to{opacity:1;transform:none}}
-#wu-access-modal .lock{display:grid;place-items:center;width:52px;height:52px;border-radius:16px;background:var(--tint);color:var(--accent);margin:0 auto 14px}
-#wu-access-modal h1{font-size:21px;font-weight:700;margin:0;text-align:center;line-height:1.4}
-#wu-access-modal p{margin:8px 0;color:var(--muted);font-size:14px}
-#wu-access-modal .sub{text-align:center;margin-bottom:20px}
-#wu-access-modal label.field{display:block;font-size:14px;font-weight:600;margin-bottom:7px}
+#wu-access-modal .card{width:min(100%,420px);border-radius:22px;background:var(--card);padding:0;overflow:hidden;border:1px solid var(--line);box-shadow:0 28px 80px -24px rgba(4,9,24,.48),0 4px 12px rgba(4,9,24,.10);animation:wu-access-appear .24s ease-out}
+@keyframes wu-access-appear{from{opacity:0;transform:translateY(5px) scale(.98)}to{opacity:1;transform:none}}
+#wu-access-modal .access-head{padding:24px 28px 22px;display:flex;gap:16px;align-items:center;background:linear-gradient(115deg,var(--head),var(--card));border-bottom:1px solid var(--line);position:relative}
+#wu-access-modal .access-head:before{content:"";position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,#6366f1,#8b5cf6)}
+#wu-access-modal .lock{display:grid;place-items:center;flex:none;width:54px;height:54px;border-radius:17px;background:linear-gradient(145deg,#6366f1,#4f46e5 55%,#7c3aed);color:#fff;box-shadow:0 7px 18px -6px rgba(99,102,241,.6)}
+#wu-access-modal .access-brand{font-size:11px;font-weight:700;letter-spacing:1.8px;color:var(--accent);margin-bottom:5px}
+#wu-access-modal .access-body{padding:24px 28px}
+#wu-access-modal h1{font-size:22px;font-weight:700;margin:0;line-height:1.35;color:var(--text)}
+#wu-access-modal p{margin:0;color:var(--muted);font-size:14px}
+#wu-access-modal .sub{margin:0 0 22px;line-height:1.6}
+#wu-access-modal label.field{display:block;font-size:14px;font-weight:700;margin-bottom:8px}
 #wu-access-modal .input{display:flex;align-items:center;position:relative}
-#wu-access-modal input[type=password],#wu-access-modal input[type=text]{font:inherit;width:100%;min-width:0;background:var(--field);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px 55px 12px 14px;letter-spacing:3px;outline:none}
+#wu-access-modal input[type=password],#wu-access-modal input[type=text]{font:inherit;width:100%;min-width:0;height:52px;background:var(--field);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px 62px 12px 16px;letter-spacing:3px;outline:none;transition:border-color .15s,box-shadow .15s}
+#wu-access-modal input[type=password]::placeholder,#wu-access-modal input[type=text]::placeholder{color:var(--muted);opacity:.66}
 #wu-access-modal input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--tint)}
-#wu-access-modal .reveal{position:absolute;right:6px;background:none;border:0;color:var(--muted);font:inherit;font-size:13px;padding:8px;cursor:pointer}
-#wu-access-modal .hint{margin:9px 0 18px;font-size:13px}
-#wu-access-modal .remember{display:flex;align-items:center;gap:9px;font-size:13px;margin:0 0 18px;cursor:pointer}
-#wu-access-modal input[type=checkbox]{accent-color:#4f46e5;width:17px;height:17px;margin:0;flex-shrink:0}
-#wu-access-modal .primary{width:100%;border:0;border-radius:12px;padding:12px;font:inherit;font-weight:700;color:white;background:#4f46e5;cursor:pointer;transition:background .15s}
-#wu-access-modal .primary:hover{background:#4338ca}
-#wu-access-modal .primary:disabled{opacity:.7;cursor:wait}
+#wu-access-modal .reveal{position:absolute;right:8px;background:none;border:0;color:var(--accent);font:inherit;font-size:13px;font-weight:600;padding:8px;cursor:pointer}
+#wu-access-modal .hint{display:flex;align-items:center;gap:8px;margin:12px 0 22px;padding:10px 12px;border-radius:9px;background:var(--tint);color:var(--text);font-size:13px}
+#wu-access-modal .hint svg{flex:none;color:var(--accent)}
+#wu-access-modal .remember{display:flex;align-items:flex-start;gap:10px;font-size:14px;margin:0 0 22px;cursor:pointer;color:var(--text);line-height:1.4}
+#wu-access-modal .remember span{display:block}
+#wu-access-modal .remember small{display:block;font-size:12px;color:var(--muted);margin-top:4px}
+#wu-access-modal input[type=checkbox]{accent-color:#6366f1;width:18px;height:18px;margin:2px 0 0;flex-shrink:0}
+#wu-access-modal .primary{width:100%;min-height:48px;display:flex;align-items:center;justify-content:center;gap:9px;border:0;border-radius:12px;padding:12px;font:inherit;font-weight:700;color:white;background:linear-gradient(105deg,#4f46e5,#6d4be9);box-shadow:0 7px 16px -9px #4f46e5;cursor:pointer;transition:filter .15s,transform .15s}
+#wu-access-modal .primary:hover{filter:brightness(1.09)}
+#wu-access-modal .primary:active{transform:translateY(1px)}
+#wu-access-modal .primary:disabled{opacity:.72;cursor:wait}
 #wu-access-modal .primary:focus-visible,#wu-access-modal .reveal:focus-visible,#wu-access-modal a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
-#wu-access-modal .error{font-size:13px;padding:10px 12px;background:var(--errbg);color:var(--err);border-radius:10px;margin:0 0 14px}
+#wu-access-modal .error{font-size:13px;padding:11px 12px;background:var(--errbg);color:var(--err);border-radius:10px;margin:0 0 16px}
 #wu-access-modal .error[hidden]{display:none!important}
-#wu-access-modal .foot{text-align:center;font-size:12px;margin:15px 0 0;color:var(--muted)}
+#wu-access-modal .foot{text-align:center;font-size:12px;margin:0;color:var(--muted);line-height:1.6}
+#wu-access-modal .access-footer{padding:15px 28px;background:var(--field);border-top:1px solid var(--line);display:flex;gap:10px;align-items:center}
+#wu-access-modal .access-footer svg{flex:none;color:var(--muted)}
+#wu-access-modal .access-footer .foot{text-align:left}
 #wu-access-modal a{color:var(--accent)}
+@media(max-width:480px){#wu-access-modal{padding:16px}#wu-access-modal .access-head{padding:22px}#wu-access-modal .access-body{padding:22px}#wu-access-modal .access-footer{padding:14px 22px}}
 @media(prefers-reduced-motion:reduce){#wu-access-modal .card{animation:none}}
-</style></head><body><main id="wu-access-modal" class="overlay"><section class="card" role="dialog" aria-modal="true" aria-labelledby="title" aria-describedby="login-subtitle"><div class="lock" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></div>
-<h1 id="title">${logout?'ออกจากระบบ':'เข้าสู่ระบบคีย์คะแนน'}</h1><p class="sub" id="login-subtitle">${logout?'ลบการจดจำการเข้าสู่ระบบบนเบราว์เซอร์นี้':'กรอกรหัสผ่านเพื่อเข้าใช้งานเว็บไซต์'}</p>
+</style></head><body><main id="wu-access-modal" class="overlay"><section class="card" role="dialog" aria-modal="true" aria-labelledby="title" aria-describedby="login-subtitle"><header class="access-head"><div class="lock" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></div>
+<div><div class="access-brand">WU SCORE</div><h1 id="title">${logout?'ออกจากระบบ':'เข้าสู่ระบบคีย์คะแนน'}</h1></div></header><div class="access-body"><p class="sub" id="login-subtitle">${logout?'ลบการจดจำการเข้าสู่ระบบบนเบราว์เซอร์นี้':'กรอกรหัสผ่านเพื่อเข้าใช้งานระบบจัดการคะแนน'}</p>
 <div class="error" id="login-error" role="alert" aria-live="polite" ${message?'':'hidden'}>${escapeHTML(message)}</div>
-${logout?`<form method="post" action="/auth/logout"><button class="primary">ออกจากระบบ</button></form><p class="foot"><a href="/">กลับหน้าเว็บ</a></p>`:`<form method="post" action="/auth/login" id="login-form"><input type="hidden" name="next" value="${escapeHTML(next)}"><label class="field" for="pin">รหัสผ่าน</label><div class="input"><input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="128" required autofocus aria-describedby="hint" placeholder="••••••••"><button type="button" class="reveal" id="reveal" aria-label="แสดงรหัสผ่าน" aria-pressed="false">แสดง</button></div><p class="hint" id="hint">คำใบ้: รหัสคอมคีย์คะแนน</p><label class="remember"><input type="checkbox" name="remember" value="1" ${remember?'checked':''}>จดจำการเข้าสู่ระบบบนเครื่องนี้</label><button class="primary" id="submit">เข้าสู่ระบบ</button></form><p class="foot">จดจำได้นาน 30 วัน · ไม่ต้องกรอกใหม่เมื่อรีเฟรช</p><p class="foot">บันทึกผลการเข้าสู่ระบบ เวลา และประเภทอุปกรณ์เพื่อความปลอดภัย</p>`}
-</section></main><script nonce="${nonce}">
+${logout?`<form method="post" action="/auth/logout"><button class="primary">ออกจากระบบ</button></form><p class="foot"><a href="/">กลับหน้าเว็บ</a></p>`:`<form method="post" action="/auth/login" id="login-form"><input type="hidden" name="next" value="${escapeHTML(next)}"><label class="field" for="pin">รหัสผ่าน</label><div class="input"><input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="128" required autofocus aria-describedby="hint" placeholder="••••••••"><button type="button" class="reveal" id="reveal" aria-label="แสดงรหัสผ่าน" aria-pressed="false">แสดง</button></div><p class="hint" id="hint"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span>คำใบ้: รหัสคอมคีย์คะแนน</span></p><label class="remember"><input type="checkbox" name="remember" value="1" ${remember?'checked':''}><span>จดจำการเข้าสู่ระบบบนเครื่องนี้<small>ไม่ต้องกรอกรหัสใหม่เป็นเวลา 30 วัน</small></span></label><button class="primary" id="submit">เข้าสู่ระบบ</button></form>`}
+</div>${logout?'':`<footer class="access-footer"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.2 7.6 8 9 4.8-1.4 8-4.5 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg><p class="foot">บันทึกผลการเข้าสู่ระบบ เวลา และประเภทอุปกรณ์เพื่อความปลอดภัย</p></footer>`}</section></main><script nonce="${nonce}">
 (function(){
  const form=document.getElementById('login-form'),pin=document.getElementById('pin'),reveal=document.getElementById('reveal');
  if(!form||!pin||!reveal)return;
@@ -101,7 +114,7 @@ ${logout?`<form method="post" action="/auth/logout"><button class="primary">อ�
  });
 })();
 </script></body></html>`;
- let output=status===503?html.replace('</section>','<p class="foot"><a href="/auth/legacy">ใช้การเข้าสู่ระบบเดิม</a></p></section>'):html;
+ let output=status===503?html.replace('</div><footer class="access-footer">','<p class="foot" style="margin-top:12px"><a href="/auth/legacy">ใช้การเข้าสู่ระบบเดิม</a></p></div><footer class="access-footer">'):html;
  if(documentHtml&&!logout){
   // Use the actual application's markup and styles, not a second UI.
   // No app scripts or inline event handlers execute until the verified
