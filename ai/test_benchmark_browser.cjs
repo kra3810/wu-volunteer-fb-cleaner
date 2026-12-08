@@ -7,7 +7,7 @@ const build=path.join(root,'cloudflare','build-benchmark.mjs');
 const asset=path.join(root,'cloudflare','public','ai','benchmark-browser.js');
 function setup(fetcher){
  const nodes=new Map(),document={getElementById:id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',disabled:false,addEventListener(){}});return nodes.get(id)}};
- const ctx={document,performance,AbortController,setTimeout:(fn,ms)=>setTimeout(fn,ms===55000?ms:0),clearTimeout,location:{origin:'https://wu-score-edge.kra3810.workers.dev'},fetch:fetcher};
+ const ctx={document,performance,AbortController,setTimeout:(fn,ms)=>setTimeout(fn,ms===65000?ms:0),clearTimeout,location:{origin:'https://wu-score-edge.kra3810.workers.dev'},fetch:fetcher};
  vm.createContext(ctx);vm.runInContext(fs.readFileSync(asset,'utf8'),ctx);
  return {ctx,nodes,run:async mode=>{await vm.runInContext('run('+JSON.stringify(mode)+')',ctx);return JSON.parse(vm.runInContext('JSON.stringify(lastResult)',ctx))}};
 }
@@ -36,7 +36,7 @@ test('browser smoke uses authenticated same-origin routes and pins each model',a
 test('authentication failure stops the run rather than retrying credentials',async()=>{
  let count=0;const h=setup(async()=>{count++;return {ok:false,status:401}});
  const r=await h.run('full');
- assert.equal(count,1);assert.equal(r.gateway_requests,0);assert.equal(r.results.length,0);
+ assert.equal(count,1);assert.equal(r.gateway_requests,0);assert.equal(r.results.reduce((n,x)=>n+x.skipped,0),26);
 });
 
 test('old cancelled reports retain only passing cases and mark missing timing unknown',()=>{
@@ -141,7 +141,7 @@ test('browser smoke accepts active-scope count and emits version metadata',async
   return {ok:true,status:200,json:async()=>({model,runtime_instance:'instance-a',text:JSON.stringify({calls:[tool]})})};
  });
  const r=await h.run('smoke');
- assert.equal(r.benchmark_version,'2.4-evidence-guard');assert.deepEqual(r.results.map(x=>x.passed),[2,2]);
+ assert.equal(r.benchmark_version,'2.5-gateway-recovery');assert.deepEqual(r.results.map(x=>x.passed),[2,2]);
 });
 
 test('replay the real Gemini 3.1 calculation trace with preserved benchmark assertion',async()=>{
@@ -152,4 +152,30 @@ test('replay the real Gemini 3.1 calculation trace with preserved benchmark asse
  ]};
  const r=await execute(c,{live:false,model:'mock'});
  assert.equal(r.pass,true,r.error);assert.equal(r.api_requests,2);
+});
+
+test('preflight network abort retries status once and preserves pending counts on failure',async()=>{
+ let statusCalls=0,postCalls=0;
+ const h=setup(async(url,opts)=>{
+  if(url.endsWith('status')){statusCalls++;throw Error('The operation was aborted.')}
+  postCalls++;throw Error('unexpected POST');
+ });
+ vm.runInContext("lastResult=safeImport({mode:'live',suite:'full',synthetic_only:true,results:"+JSON.stringify(models.map(model=>({model,items:['count','calculate','query','search','navigate','filter','audit','evidence'].map(id=>({id,pass:true}))})))+"})",h.ctx);
+ const r=await h.run('resume');
+ assert.equal(statusCalls,2);assert.equal(postCalls,0);
+ assert.deepEqual(r.results.map(x=>[x.passed,x.failed,x.skipped]),[[8,0,5],[8,0,5]]);
+ assert.equal(r.stop_reason,'transport_error');assert.equal(r.gateway_requests,0);
+});
+test('status retry recovers transient abort without replaying generation POST',async()=>{
+ let statusCalls=0,postCalls=0;
+ const h=setup(async(url,opts)=>{
+  if(url.endsWith('status')){if(++statusCalls===1)throw Error('The operation was aborted.');return statusReply()}
+  postCalls++;
+  const b=JSON.parse(opts.body),model=models.find(x=>!b.exclude.includes(x));
+  if(model===models[0])throw Error('POST connection lost');
+  return {ok:true,status:200,json:async()=>({model,runtime_instance:'instance-a',text:JSON.stringify({calls:[JSON.parse(b.messages[1].content).question.includes('เปอร์เซ็นต์')?{kind:'calculate',scope:'all',numerator:'hidden',denominator:'rows'}:{kind:'count',scope:'all',metric:'active_students'}]})})};
+ });
+ const r=await h.run('smoke');
+ assert.equal(postCalls,3);assert.equal(r.results[0].skipped,2);assert.equal(r.results[1].passed,2);
+ assert.equal(r.gateway_requests,3);
 });

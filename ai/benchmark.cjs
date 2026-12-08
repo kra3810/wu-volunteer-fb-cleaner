@@ -30,7 +30,7 @@ const snapshot={scope:'selected_file',mode:'sequence',file_count:1,truncated:fal
  view:describeFixture(rows),
  observations:{substitutes:1,missings:1,withoutImage:0,multiCategories:0},
  audit:[{teams:{highest:5,missing:1,examples:[4]},sequences:{highest:8,missing:1,examples:[7]},duplicate_sequence_count:1,duplicate_sequence_examples:[4]}]};
-const BENCHMARK_VERSION='2.4-evidence-guard';
+const BENCHMARK_VERSION='2.5-gateway-recovery';
 const source={question:'วิเคราะห์ข้อความต้นฉบับทั้งหมดว่ามีปัญหาอะไรบ้าง',topic:'all',scope:'file',allow_identifiers:false,approved:true,scanned_threads:3,candidate_threads:3,partial:false,threads:[
  {ref:'E1',comments:[{ref:'E1C1',text:'ขอแจ้งเปลี่ยนผู้เข้าร่วมจาก [บุคคล 1] เป็น [บุคคล 2]'}],rows:[{student_id:'[รหัส 1]',source_ref:'E1C1'}],total_comments:1,total_rows:1,unmatched_id_candidates:[]},
  {ref:'E2',comments:[{ref:'E2C1',text:'ขอแก้ประเภทกิจกรรมเป็นกตัญญู'}],rows:[{category:'ใจอาสา',source_ref:'E2C1'}],total_comments:1,total_rows:1,unmatched_id_candidates:[]},
@@ -89,7 +89,7 @@ function responseError(status,data){
  const competence=reasons.length>0&&reasons.every(r=>/^(?:plan|review|raw|synthesis)_invalid_output(?:_|$)/.test(r));
  const e=Error('HTTP '+status+(reasons.length?' '+reasons.join(','):''));
  e.status=status;e.reasons=reasons;e.infrastructure=!competence;
- e.code=status===401||status===403?'authentication_required':reasons.includes('runtime_changed')?'runtime_changed':reasons[0]||'upstream_unavailable';
+ e.code=status===401||status===403?'authentication_required':reasons.includes('runtime_changed')?'runtime_changed':reasons[0]||({UPSTREAM_TIMEOUT:'upstream_timeout',UPSTREAM_NETWORK:'upstream_network',UPSTREAM_JSON:'upstream_json'}[data?.code])||'upstream_unavailable';
  return e;
 }
 function verifyStatus(config,status,model){

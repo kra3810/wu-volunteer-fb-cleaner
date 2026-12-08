@@ -13,22 +13,33 @@ const sleep=(ms,signal)=>new Promise((resolve,reject)=>{
  const timer=setTimeout(()=>{signal?.removeEventListener('abort',cancel);resolve()},ms);
  signal?.addEventListener('abort',cancel,{once:true});
 });
-async function request(config,endpoint,body){
+async function requestOnce(config,endpoint,body){
  if(!['status','generate'].includes(endpoint))throw Error('Unknown endpoint');
  if(location.origin!=='https://wu-score-edge.kra3810.workers.dev')throw Error('Open the authenticated WU AI website');
  const timeout=new AbortController();
  const cancel=()=>timeout.abort();
  if(config.signal?.aborted)throw Error('Cancelled');
  config.signal?.addEventListener('abort',cancel,{once:true});
- const timer=setTimeout(cancel,55000);
+ const timer=setTimeout(cancel,65000);
  try{
   const r=await fetch('/api/runtime-'+endpoint,{method:body?'POST':'GET',credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,redirect:'error',cache:'no-store',signal:timeout.signal});
   if(r.status===401||r.status===403)throw responseError(r.status,{});
   const data=await r.json();
   if(!r.ok&&!(endpoint==='status'&&Array.isArray(data.models)&&r.status===503))throw responseError(r.status,data);
   return data;
- }catch(e){if(e.status||config.signal?.aborted)throw e;throw blockedError('transport_error','เชื่อมต่อ Gateway ไม่สำเร็จ: '+String(e.message||e).slice(0,140))}
+ }catch(e){if(e.status||config.signal?.aborted)throw e;const timedOut=timeout.signal.aborted;throw blockedError(timedOut?'gateway_timeout':'transport_error',timedOut?'Gateway ตอบไม่ทันภายใน 65 วินาที':'เชื่อมต่อ Gateway ไม่สำเร็จ: '+String(e.message||e).slice(0,140))}
  finally{clearTimeout(timer);config.signal?.removeEventListener('abort',cancel)}
+}
+// Status is read-only; retry only transient connection failures. Never resend a
+// generation POST automatically, because the provider may already have used quota.
+async function request(config,endpoint,body){
+ try{return await requestOnce(config,endpoint,body)}
+ catch(e){
+  if(endpoint!=='status'||body||config.signal?.aborted||!['gateway_timeout','transport_error','upstream_unavailable','upstream_timeout','upstream_network','upstream_json'].includes(e.code))throw e;
+  if(typeof config.onStatusRetry==='function')config.onStatusRetry(e);
+  await sleep(2000,config.signal);
+  return await requestOnce(config,endpoint,body);
+ }
 }
 /* CORE */
 const byId=id=>document.getElementById(id);
@@ -69,11 +80,13 @@ async function run(mode){
  if(resume&&(!previous||previous.mode!=='live'))return;
  controller=new AbortController();const signal=controller.signal;
  const suite=resume?previous.suite:mode,live=suite!=='mock',budget={used:0,limit:suite==='smoke'?4:40,next:0};
- const config={signal},results=resume?previous.results.map(r=>({model:r.model,items:r.items.filter(x=>x.pass===true)})):[];
+ const config={signal,onStatusRetry:()=>append("การตรวจสถานะขัดข้อง · ลองเชื่อมต่ออีกครั้ง (ไม่ใช้โควตา AI)")},results=resume?previous.results.map(r=>({model:r.model,items:r.items.filter(x=>x.pass===true)})):[];
  byId('results').textContent='Benchmark '+BENCHMARK_VERSION+'\n';byId('download').disabled=true;buttonState(true);
  lastResult={benchmark_version:BENCHMARK_VERSION,mode:live?'live':'mock',suite,synthetic_only:true,gateway_requests:0,cancelled:false,results};
  const selected=cases.filter(c=>live?!c.mockOnly&&(suite!=='smoke'||c.id==='count'||c.id==='calculate'):true);
  const selectedModel=byId('model').value||'all';
+ const intended=live?knownModels.filter(m=>selectedModel==='all'||m===selectedModel):['mock'];
+ let fatal=null;
  try{
   let allModels=['mock'],available=['mock'],models=['mock'];
   if(live){
@@ -112,8 +125,17 @@ async function run(mode){
     }
    }
   }
- }catch(e){append('หยุด: '+String(e.message||e).slice(0,200))}
+ }catch(e){fatal=signal.aborted?'cancelled':e.code||'run_interrupted';lastResult.stop_reason=fatal;append('หยุด: '+String(e.message||e).slice(0,200))}
  finally{
+  // A preflight error can occur before any case object is created.
+  // Materialize every missing case for selected models, preserving old passes.
+  for(const model of intended){
+   let r=results.find(x=>x.model===model);
+   if(!r){r={model,items:[]};results.push(r)}
+   for(const c of selected)if(!r.items.some(x=>x.id===c.id))r.items.push({id:c.id,category:c.category,pass:null,error:fatal||(signal.aborted?'cancelled':'not_run'),elapsed_ms:0,api_requests:0});
+  }
+  // Historical results for nonselected models also need accurate pending counts.
+  if(live)for(const r of results)for(const c of selected)if(!r.items.some(x=>x.id===c.id))r.items.push({id:c.id,category:c.category,pass:null,error:'not_selected',elapsed_ms:0,api_requests:0});
   reportResult();
   for(const r of results)append(r.model+': '+r.passed+' ผ่าน (ผลใหม่ '+r.current_passed+' / ผลเดิม '+r.imported_passed+') / '+r.failed+' ไม่ผ่าน / '+r.skipped+' ยังไม่ได้ทดสอบ');
   Object.assign(lastResult,{gateway_requests:live?budget.used:0,cancelled:signal.aborted,generated_at:new Date().toISOString()});
