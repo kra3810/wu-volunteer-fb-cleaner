@@ -1,0 +1,175 @@
+import asyncio, hmac, json, logging, os, re, time
+from dataclasses import dataclass
+from typing import Literal
+import httpx
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, ConfigDict
+router=APIRouter()
+log=logging.getLogger("uvicorn.error")
+certified=set()
+cooldown={}
+gate=asyncio.Lock()
+@dataclass(frozen=True)
+class Target:
+    provider:str
+    model:str
+    key:str
+    @property
+    def id(self): return self.provider+":"+self.model
+def targets():
+    out=[]
+    key=os.getenv("GEMINI_API_KEY","").strip()
+    if key:
+        for m in [os.getenv("WU_AI_AGENT_MODEL",""),"gemini-3.5-flash-lite","gemini-3.1-flash-lite"]:
+            if re.fullmatch(r"gemini-[A-Za-z0-9.-]+",m) and not any(t.model==m for t in out):
+                out.append(Target("gemini",m,key))
+    for p,k,m in [("groq","GROQ_API_KEY","WU_AI_GROQ_MODEL"),("openrouter","OPENROUTER_API_KEY","WU_AI_OPENROUTER_MODEL")]:
+        key=os.getenv(k,"").strip();model=os.getenv(m,"").strip()
+        if key and re.fullmatch(r"[A-Za-z0-9_.:/-]{1,100}",model) and model not in {"openrouter/free","openrouter/auto","auto"}:
+            out.append(Target(p,model,key))
+    return out
+class Message(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    role:Literal["system","user"]
+    content:str=Field(min_length=1,max_length=36000)
+class Generate(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    messages:list[Message]=Field(min_length=2,max_length=2)
+    stage:Literal["plan","review","raw","synthesis","answer"]
+    max_tokens:int=Field(default=900,ge=32,le=1800)
+    exclude:list[str]=Field(default_factory=list,max_length=5)
+class Failure(Exception):
+    def __init__(self,reason,retry=0):self.reason=reason;self.retry=retry
+def parse(text):
+    text=text.strip()
+    fence=chr(96)*3
+    if text.startswith(fence):text=re.sub(r"^"+fence+r"(?:json)?\s*","",text,flags=re.I);text=re.sub(r"\s*"+fence+r"$","",text)
+    return json.loads(text)
+def plan_ok(obj):
+    kinds={"summary","count","audit","observations","observation_count","filter","search","number","query","raw_analysis","help","chat"}
+    return isinstance(obj,dict) and set(obj)=={"calls"} and isinstance(obj["calls"],list) and 1<=len(obj["calls"])<=3 and all(isinstance(c,dict) and c.get("kind") in kinds for c in obj["calls"])
+def raw_ok(obj,payload):
+    if not isinstance(obj,dict) or set(obj)!={"findings","limitations"}:return False
+    if not isinstance(obj["findings"],list) or not 1<=len(obj["findings"])<=4 or not isinstance(obj["limitations"],list) or not all(isinstance(x,str) for x in obj["limitations"]):return False
+    source={t["ref"]:[c.get("text","") for c in t.get("comments",[])] for t in payload.get("threads",[])}
+    for f in obj["findings"]:
+        if not isinstance(f,dict) or set(f)!={"title","detail","evidence"}:return False
+        if not all(isinstance(f[k],str) and f[k].strip() for k in ("title","detail")):return False
+        if not isinstance(f["evidence"],list) or not 1<=len(f["evidence"])<=4:return False
+        for e in f["evidence"]:
+            if not isinstance(e,dict) or set(e)!={"ref","quote"} or not isinstance(e["quote"],str) or not 2<=len(e["quote"])<=350:return False
+            if e["ref"] not in source or not any(e["quote"] in s for s in source[e["ref"]]):return False
+    return True
+def validate(stage,text,user):
+    if not text.strip():raise Failure("empty")
+    try:
+        if stage=="plan" and not plan_ok(parse(text)):raise ValueError()
+        if stage=="review":
+            obj=parse(text)
+            if not (plan_ok(obj) or isinstance(obj,dict) and set(obj)=={"answer"} and isinstance(obj["answer"],str) and obj["answer"].strip()):raise ValueError()
+        if stage=="raw" and not raw_ok(parse(text),json.loads(user)):raise ValueError()
+        if stage=="synthesis":
+            valid={r for p in json.loads(user)["parts"] for r in p["refs"]}
+            refs=set(re.findall(r"\[(B\d+:E\d+)\]",text))
+            if not refs or not refs<=valid:raise ValueError()
+    except (ValueError,KeyError,TypeError,AttributeError):raise Failure("invalid_output") from None
+    return text
+async def invoke(t,stage,system,user,max_tokens):
+    json_mode=stage in {"plan","review","raw"}
+    if t.provider=="gemini":
+        url="https://generativelanguage.googleapis.com/v1beta/models/"+t.model+":generateContent"
+        headers={"x-goog-api-key":t.key}
+        config={"temperature":0.2,"maxOutputTokens":max_tokens}
+        if json_mode:config["responseMimeType"]="application/json"
+        if re.fullmatch(r"gemini-3\.[15]-flash-lite",t.model):config["thinkingConfig"]={"thinkingLevel":"MINIMAL"}
+        body={"systemInstruction":{"parts":[{"text":system}]},"contents":[{"role":"user","parts":[{"text":user}]}],"generationConfig":config}
+    else:
+        url={"groq":"https://api.groq.com/openai/v1/chat/completions","openrouter":"https://openrouter.ai/api/v1/chat/completions"}[t.provider]
+        headers={"Authorization":"Bearer "+t.key}
+        body={"model":t.model,"messages":[{"role":"system","content":system},{"role":"user","content":user}],"temperature":0.2,"max_tokens":max_tokens}
+        if json_mode:body["response_format"]={"type":"json_object"}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(18,connect=5),follow_redirects=False) as c:res=await c.post(url,headers=headers,json=body)
+    except httpx.RequestError:raise Failure("network",15) from None
+    if res.status_code!=200:
+        if res.status_code==429:
+            try:delay=max(10,min(3600,int(res.headers.get("retry-after","60"))))
+            except ValueError:delay=60
+            raise Failure("quota",delay)
+        raise Failure("http_"+str(res.status_code),300 if res.status_code in (400,401,403,404) else 20)
+    try:
+        data=res.json()
+        if t.provider=="gemini":
+            c=data["candidates"][0]
+            if c.get("finishReason")!="STOP":raise Failure("finish_"+str(c.get("finishReason","unknown")))
+            text="".join(p.get("text","") for p in c["content"]["parts"] if not p.get("thought"))
+        else:
+            c=data["choices"][0]
+            if c.get("finish_reason")!="stop":raise Failure("finish_"+str(c.get("finish_reason","unknown")))
+            text=c["message"]["content"]
+        if not isinstance(text,str):raise ValueError()
+    except (ValueError,KeyError,IndexError,TypeError):raise Failure("invalid_response") from None
+    return validate(stage,text.strip(),user)
+PLAN="เลือกเครื่องมือ JSON เท่านั้น {\"calls\":[...]}. filter(filter=all|hidden|duplicate|incomplete) เปิดตาราง; raw_analysis(scope=file|view,topic=all|substitution|missing|correction|score,hiddenOnly=boolean) อ่านต้นฉบับ; summary(scope=all|view); count(scope,metric); audit(). คำถามสาเหตุใช้ raw_analysis. คำสั่งเปิดตารางใช้ filter."
+RAW='วิเคราะห์ข้อความต้นฉบับตามคำถาม ตอบไทย JSON เท่านั้น {"findings":[{"title":"หัวข้อสั้น","detail":"ข้อค้นพบเข้าใจง่าย","evidence":[{"ref":"E1","quote":"ข้อความตรงจาก comment"}]}],"limitations":[]}. ทุกประเด็นคัดคำจาก comment จริง ห้ามเดาหรือสร้างหลักฐาน แยกข้อเท็จจริงและข้อสงสัย.'
+async def certify(t):
+    start=time.monotonic()
+    try:
+        p=await invoke(t,"plan",PLAN,"เปิดตารางที่ถูกซ่อน",500)
+        if parse(p)!={"calls":[{"kind":"filter","filter":"hidden"}]}:raise Failure("navigation_wrong")
+        p=await invoke(t,"plan",PLAN,"วิเคราะห์ต้นฉบับของรายการที่ซ่อนทั้งหมด",500)
+        if parse(p)!={"calls":[{"kind":"raw_analysis","scope":"file","topic":"all","hiddenOnly":True}]}:raise Failure("source_tool_wrong")
+        raw={"question":"ตรวจพบใครมาแทนหรือข้อมูลไม่ครบ แยกสองประเด็น","threads":[{"ref":"E1","comments":[{"text":"ทีม 7 วันนี้มาแทนสมาชิกที่ลาป่วย"}]},{"ref":"E2","comments":[{"text":"ทีม 9 ยังไม่ได้ระบุรหัสนักศึกษา"}]}]}
+        a=parse(await invoke(t,"raw",RAW,json.dumps(raw,ensure_ascii=False),1400))
+        refs={e["ref"] for f in a["findings"] for e in f["evidence"]}
+        txt=" ".join(f["title"]+" "+f["detail"] for f in a["findings"])
+        if len(a["findings"])<2 or refs!={"E1","E2"} or "แทน" not in txt or "รหัส" not in txt:raise Failure("source_reasoning_wrong")
+        r=await invoke(t,"review",'ตอบ JSON {"calls":[{"kind":"count","scope":"all","metric":"active_students"}]} หากจำนวนคนไม่พอ หรือ {"answer":"ข้อความไทย"} หากพอ. ห้ามนับแถวเป็นคน',"ผู้ใช้ถามจำนวนนักศึกษา ผลเดิมมี 9 แถว ยังไม่มีจำนวนคนไม่ซ้ำ",500)
+        if parse(r)!={"calls":[{"kind":"count","scope":"all","metric":"active_students"}]}:raise Failure("followup_wrong")
+        a=await invoke(t,"synthesis","สรุปสั้นเป็นภาษาไทย แยกสองประเด็นพร้อมอ้าง [B1:E1] [B2:E2] จริง",json.dumps({"parts":[{"answer":"ทีม 7 มาแทนสมาชิก [B1:E1]","refs":["B1:E1"]},{"answer":"ทีม 9 ไม่ระบุรหัส [B2:E2]","refs":["B2:E2"]}]},ensure_ascii=False),1000)
+        if not all(x in a for x in ("[B1:E1]","[B2:E2]","แทน","รหัส")):raise Failure("synthesis_wrong")
+        certified.add(t.id);result="PASS"
+    except Failure as e:result="FAIL "+e.reason
+    except Exception:result="FAIL unexpected"
+    log.info("WU_RUNTIME_CERT %s %s %.2fs",t.id,result,time.monotonic()-start)
+async def startup():
+    if os.getenv("WU_AI_RUNTIME_ENABLED")!="1":return
+    approved={s.strip() for s in os.getenv("WU_AI_CERTIFIED_MODELS","").split(",") if s.strip()}
+    certified.update(t.id for t in targets() if t.id in approved)
+    if os.getenv("WU_AI_CERTIFY")=="1":
+        for t in targets():
+            if t.id not in certified:await certify(t)
+    log.info("WU_RUNTIME_READY %s",json.dumps(sorted(certified)))
+def auth(request):
+    secret=os.getenv("WU_AI_EDGE_SECRET","")
+    return os.getenv("WU_AI_RUNTIME_ENABLED")=="1" and len(secret)>=32 and hmac.compare_digest(request.headers.get("X-WU-Edge-Secret",""),secret)
+@router.get("/api/runtime-status")
+async def status(request:Request):
+    if not auth(request):return JSONResponse({"detail":"Trusted gateway required"},403)
+    models=[t.id for t in targets() if t.id in certified]
+    return JSONResponse({"ready":bool(models),"models":models},200 if models else 503)
+@router.post("/api/runtime-generate")
+async def generate(payload:Generate,request:Request):
+    if not auth(request):return JSONResponse({"detail":"Trusted gateway required"},403)
+    if [m.role for m in payload.messages]!=["system","user"]:return JSONResponse({"detail":"Invalid messages"},400)
+    system,user=[m.content for m in payload.messages]
+    if payload.stage=="raw":
+        try:
+            if json.loads(user).get("allow_identifiers") is not False:raise ValueError()
+        except (ValueError,AttributeError):return JSONResponse({"detail":"อนุญาตเฉพาะต้นฉบับที่ปกปิดตัวตนแล้ว"},400)
+    eligible=[t for t in targets() if t.id in certified and t.id not in payload.exclude and (payload.stage not in {"raw","synthesis"} or t.provider=="gemini")]
+    if not eligible:return JSONResponse({"detail":"ยังไม่มีโมเดลที่ผ่านการทดสอบและได้รับอนุญาตสำหรับงานนี้"},503)
+    tried=[]
+    async with gate:
+        for t in eligible:
+            if cooldown.get(t.id,0)>time.monotonic():continue
+            tried.append(t.id)
+            try:
+                text=await invoke(t,payload.stage,system,user,payload.max_tokens)
+                return JSONResponse({"text":text,"model":t.id,"attempted":tried})
+            except Failure as e:
+                if e.retry:cooldown[t.id]=time.monotonic()+e.retry
+                log.info("WU_RUNTIME_FAILURE %s %s %s",t.id,payload.stage,e.reason)
+    return JSONResponse({"detail":"AI ที่ผ่านการทดสอบยังตอบงานนี้ไม่ได้หรือโควตาเต็ม กรุณาลองใหม่ภายหลัง","attempted":tried},503)
+

@@ -21,6 +21,9 @@ from .synthesis import SynthesisRequest, synthesize_raw
 
 ROOT = Path(__file__).resolve().parents[1]
 app = FastAPI(title="WU AI Assistant", docs_url=None, redoc_url=None)
+from .api_runtime import router as runtime_router, startup as runtime_startup
+app.include_router(runtime_router)
+app.add_event_handler("startup", runtime_startup)
 # Production serves frontend and API from one HTTPS origin: cross-origin
 # access is deliberately disabled. Local development still uses port 8080/8081.
 app.add_middleware(
