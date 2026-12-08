@@ -18,7 +18,7 @@ number(field,value): field=team|sequence|score|likes|thread, integer value. Exam
 query(scope,conditions,group): scope=all|view; conditions=[{"field":"hidden","op":"eq","value":true}]; fields=hidden|duplicate|incomplete|active|reply|valid|missing_id|missing_name|missing_surname|missing_category|team|sequence|category; op=eq|ne|gt|gte|lt|lte; group=none|category|team|reply|duplicate|incomplete|hidden|active.
 raw_analysis(scope,topic,hiddenOnly): scope=file|view; topic=all|substitution|missing|correction|score; hiddenOnly=boolean. Use original comments for why, meaning, quality, improvement, missing names, substitutions. For hidden reason use hiddenOnly=true. Broad review topic=all.
 help(): capabilities; chat(): unrelated conversation.
-Every call is an object with "kind" and named arguments, e.g. {"calls":[{"kind":"summary","scope":"all"}]}. Navigation/raw_analysis/compare alone. For multiple independent counts, use multiple read-only tools in the same plan; use query for compound row conditions and count for distinct people. Do not substitute summary for original evidence. No writes, no guessed facts.
+Every call is an object with "kind" and named arguments, e.g. {"calls":[{"kind":"summary","scope":"all"}]}. Navigation/raw_analysis/compare alone. For multiple independent counts, use multiple read-only tools in the same plan; use query for compound row conditions and count for distinct people. In particular, explicit negated predicates such as ซ่อนแต่ไม่ซ้ำ require a query with hidden=true AND duplicate=false, not a count of hidden rows. Do not substitute summary for original evidence. No writes, no guessed facts.
 EXACT examples: {"calls":[{"kind":"filter","filter":"hidden"}]}; {"calls":[{"kind":"raw_analysis","scope":"file","topic":"all","hiddenOnly":true}]}; {"calls":[{"kind":"count","scope":"all","metric":"active_students"}]}. Do not add unrelated arguments. For a new request with no specified subset, raw_analysis scope=file.`;
 function parseJson(text){return JSON.parse(String(text).trim().replace(/^<think>[\s\S]*?<\/think>\s*/i,'').replace(/^\x60\x60\x60(?:json)?\s*/i,'').replace(/\s*\x60\x60\x60$/,''))}
 function validateTool(p){
@@ -96,14 +96,25 @@ function meetsNavigation(calls,conditions){
  const permutations=conditions.length===1?[conditions]:conditions.length===2?[conditions,[conditions[1],conditions[0]]]:[];
  return permutations.some(xs=>normalized===xs.map(x=>x.label+x.value).join(''));
 }
-async function checkedPlan(messages,options,expected){
+function queryExpectation(question){
+ const q=String(question||'');
+ if(!/(?:นับ|จำนวน|กี่แถว|กี่รายการ)/.test(q)||!/(?:แถว|รายการ)/.test(q)||/(?:ไม่ถูกซ่อน|ไม่ได้ซ่อน|ไม่ซ่อน|ยกเลิกซ่อน)/.test(q))return null;
+ if(!/(?:ซ่อน|ซ่อนอยู่)(?:[^,;\n]{0,18})(?:แต่|โดย|และ)\s*ไม่(?:ใช่\s*)?(?:รายการ|แถว|การส่ง|ส่ง)?\s*ซ้ำ/.test(q))return null;
+ return [{field:'hidden',op:'eq',value:true},{field:'duplicate',op:'eq',value:false}];
+}
+function meetsQuery(calls,expected){
+ if(!expected)return true;
+ return calls.some(p=>p.kind==='query'&&expected.every(c=>p.conditions.some(x=>x.field===c.field&&((x.op==='eq'&&x.value===c.value)||(x.op==='ne'&&x.value===!c.value))))&&p.conditions.every(x=>!expected.some(c=>c.field===x.field&&((x.op==='eq'&&x.value!==c.value)||(x.op==='ne'&&x.value===c.value)))));
+}
+async function checkedPlan(messages,options,expected,expectedQuery){
  let last;
  for(let i=0;i<2;i++){
-  const prompt=i===0?messages:[{role:'system',content:messages[0].content+'\nPrevious plan was invalid or did not satisfy the requested action. Return a new exact schema-valid plan. '+(expected?'The explicit requested numeric table conditions are '+JSON.stringify(expected)+'. Use number for one condition or a search string for multiple conditions.':'Do not add unsupported arguments.')},messages[1]];
+  const prompt=i===0?messages:[{role:'system',content:messages[0].content+'\nPrevious plan was invalid or did not satisfy the requested action. Return a new exact schema-valid plan. '+(expected?'The explicit requested numeric table conditions are '+JSON.stringify(expected)+'. Use number for one condition or a search string for multiple conditions.':expectedQuery?'The user requests the intersection of explicit row conditions '+JSON.stringify(expectedQuery)+'. Use query with BOTH conditions (AND), never count all hidden rows or omit the negative condition. Retain every other requested condition.':'Do not add unsupported arguments.')},messages[1]];
   try{
    const text=await window.WUAIDevice.generate(prompt,{...options,stage:'plan',json:true,maxTokens:900,onToken:undefined});
    const calls=validatePlan(parseJson(text));
    if(!meetsNavigation(calls,expected))throw Error('AI ยังไม่ได้เลือกคำสั่งเปิดตารางตามเงื่อนไข');
+   if(!meetsQuery(calls,expectedQuery))throw Error('AI ยังไม่ได้เลือกเครื่องมือที่รักษาเงื่อนไขทุกข้อ');
    return calls;
   }catch(e){
    last=e;
@@ -142,7 +153,7 @@ function reviewedResult(answer,evidence){
 }
 async function run(message,snapshot,history,options={}){
  const context={question:message,history:boundedHistory(history),has_data:!!snapshot,scope:snapshot?.scope,has_view:!!snapshot?.view};
- let calls=await checkedPlan(pair(choices,context),options,navigationExpectation(message));
+ let calls=await checkedPlan(pair(choices,context),options,navigationExpectation(message),queryExpectation(message));
  const allCalls=[],evidence=[],seen=new Set();
  for(let round=0;round<3;round++){
   if(!snapshot&&calls.some(c=>!['chat','help'].includes(c.kind)))throw Error('กรุณาเปิดห้องและเลือกไฟล์ก่อน');
@@ -202,8 +213,21 @@ function validateRawReport(text,payload){
  if(parsed.limitations.length)lines.push('ข้อจำกัด: '+parsed.limitations.join(' · '));
  return {answer:lines.join('\n'),refs:[...found]};
 }
+function explicitChangeRefs(payload){
+ const q=String(payload.question||'');
+ if(payload.topic!=='all'||!/(?:ปัญหา|ข้อผิดพลาด|ความผิดปกติ|ข้อสังเกต|ตรวจสอบทั้งหมด|ตรวจคุณภาพ)/.test(q)||/เปรียบเทียบ|เฉพาะ/.test(q))return [];
+ return payload.threads.filter(t=>t.comments.some(c=>/(?:แจ้งเปลี่ยน|ขอเปลี่ยน|เปลี่ยนผู้เข้าร่วม|เปลี่ยนสมาชิก|ขอแก้|แจ้งแก้|มาแทน|ทำแทน|ส่งแทน)/.test(c.text))).map(t=>t.ref);
+}
 async function analyzeRaw(payload,options){
- const result=validateRawReport(await window.WUAIDevice.generate(pair(RAW_PROMPT,payload),{...options,stage:'raw',json:true,maxTokens:1400}),payload);
+ const generate=async prompt=>validateRawReport(await window.WUAIDevice.generate(pair(prompt,payload),{...options,stage:'raw',json:true,maxTokens:1400}),payload);
+ let result=await generate(RAW_PROMPT+' ข้อความยืนยันการส่งงานตามปกติไม่ใช่หลักฐานว่ารายการสูญหาย แม้ rows ว่าง ห้ามสรุปว่าต้องมีรายการในตารางหากไม่มีหลักฐานว่าข้อความนั้นต้องสร้างแถว การแจ้งเปลี่ยนผู้เข้าร่วมจากคนหนึ่งเป็นอีกคนหนึ่งเป็นข้อสังเกตที่ควรตรวจสอบการจับคู่ ไม่ใช่หลักฐานการทุจริต');
+ const expected=explicitChangeRefs(payload);
+ const missing=expected.filter(ref=>!result.refs.includes(ref));
+ if(missing.length&&expected.length<=4){
+  result=await generate(RAW_PROMPT+' ตรวจทบทวนผลทั้งชุดอีกครั้ง มีข้อความแจ้งเปลี่ยน/แก้ไข/ทำแทนที่ยังไม่ได้อธิบายในสาย '+JSON.stringify(missing)+'. ตรวจสายเหล่านี้จากข้อความจริง อย่าข้ามสายอื่น ถ้าพบเหตุให้ตรวจสอบ ให้ระบุข้อสังเกตพร้อมคำคัดตรงและไม่กล่าวหาว่าทำผิด หากไม่พบปัญหาให้ระบุเหตุผลในข้อจำกัด ไม่ต้องสร้างข้อค้นพบเพื่อให้ครบจำนวน ข้อความยืนยันส่งใบงานปกติและ rows ว่างเพียงอย่างเดียวไม่ยืนยันว่ารายการตกหล่น ส่งรายงานฉบับสมบูรณ์ ไม่ใช่เฉพาะส่วนที่แก้');
+ }
+ const uncovered=expected.filter(ref=>!result.refs.includes(ref));
+ if(uncovered.length)result.answer+='\nข้อจำกัด: ยังไม่มีข้อค้นพบที่ยืนยันพร้อมหลักฐานสำหรับข้อความแจ้งเปลี่ยนหรือแก้ไขใน '+uncovered.map(ref=>'['+ref+']').join(' ')+' จึงไม่ควรสรุปว่าตรวจประเด็นเหล่านี้ครบแล้ว';
  return {...result,mode:'agent',model_used:model()};
 }
 async function synthesize(body,options){

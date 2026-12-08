@@ -157,3 +157,40 @@ test('compound calculation retains numeric evidence and answers additional reque
  const r=await a.run('ซ่อนกี่เปอร์เซ็นต์และมีคนใช้งานจริงกี่คน',{groups:{all:{hidden:3,rows:8,active_students:4}}},[]);
  assert.equal(r.percentage,37.5);assert.equal(r.calculations.length,1);assert.match(r.answer,/4 คน/);assert.equal(calls.length,3);
 });
+
+test('negated duplicate condition must survive query planning',async()=>{
+ const {a,calls}=setup([
+  '{"calls":[{"kind":"count","scope":"hidden","metric":"rows"}]}',
+  '{"calls":[{"kind":"query","scope":"all","conditions":[{"field":"hidden","op":"eq","value":true},{"field":"duplicate","op":"eq","value":false}],"group":"none"}]}',
+  '{"answer":"มี 2 แถว"}'
+ ]);
+ const features=[{hidden:true,duplicate:false},{hidden:true,duplicate:true},{hidden:true,duplicate:false}];
+ const r=await a.run('นับแถวที่ถูกซ่อนแต่ไม่ใช่รายการซ้ำ มีกี่แถว',{features},[]);
+ assert.equal(r.tools[0].kind,'query');assert.equal(calls.length,3);
+ assert.match(calls[1].messages[0].content,/BOTH conditions/);
+ assert.equal(JSON.parse(calls[2].messages[1].content).evidence[0].result.rows,2);
+});
+test('ordinary unique-person count is not treated as a negative duplicate row query',async()=>{
+ const {a,calls}=setup(['{"calls":[{"kind":"count","scope":"all","metric":"active_students"}]}']);
+ const r=await a.run('นับจำนวนนักศึกษาที่ใช้งานจริงไม่ซ้ำ',{groups:{all:{active_students:4}}},[]);
+ assert.equal(calls.length,1);assert.match(r.answer,/4 คน/);
+});
+test('broad raw audit rechecks overlooked explicit change request using real quotes only',async()=>{
+ const threads=[
+  {ref:'E1',comments:[{text:'ขอแจ้งเปลี่ยนผู้เข้าร่วมจาก [บุคคล 1] เป็น [บุคคล 2]'}],rows:[]},
+  {ref:'E2',comments:[{text:'ขอแก้ประเภทกิจกรรมเป็นกตัญญู'}],rows:[{category:'ใจอาสา'}]},
+  {ref:'E3',comments:[{text:'ส่งใบงานเรียบร้อยแล้ว'}],rows:[]}
+ ];
+ const report=refs=>JSON.stringify({findings:refs.map(ref=>({title:'ข้อสังเกต',detail:'ตรวจสอบการจับคู่',evidence:[{ref,quote:threads.find(t=>t.ref===ref).comments[0].text}]})),limitations:[]});
+ const {a,calls}=setup([report(['E2','E3']),report(['E1','E2'])]);
+ const r=await a.analyzeRaw({topic:'all',question:'วิเคราะห์ข้อความต้นฉบับทั้งหมดว่ามีปัญหาอะไรบ้าง',threads},{});
+ assert.deepEqual(Array.from(r.refs),['E1','E2']);assert.equal(calls.length,2);
+ assert.match(calls[1].messages[0].content,/E1/);
+});
+test('unresolved broad audit explicitly discloses omitted change instead of fabricating evidence',async()=>{
+ const threads=[{ref:'E1',comments:[{text:'แจ้งเปลี่ยนสมาชิก'}]}];
+ const response='{"findings":[],"limitations":["ยังตรวจสอบไม่ได้"]}';
+ const {a,calls}=setup([response,response]);
+ const r=await a.analyzeRaw({topic:'all',question:'ตรวจสอบปัญหาทั้งหมด',threads},{});
+ assert.equal(calls.length,2);assert.equal(r.refs.length,0);assert.match(r.answer,/ไม่ควรสรุปว่าตรวจประเด็นเหล่านี้ครบแล้ว/);
+});

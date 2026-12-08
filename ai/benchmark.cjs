@@ -30,7 +30,7 @@ const snapshot={scope:'selected_file',mode:'sequence',file_count:1,truncated:fal
  view:describeFixture(rows),
  observations:{substitutes:1,missings:1,withoutImage:0,multiCategories:0},
  audit:[{teams:{highest:5,missing:1,examples:[4]},sequences:{highest:8,missing:1,examples:[7]},duplicate_sequence_count:1,duplicate_sequence_examples:[4]}]};
-const BENCHMARK_VERSION='2.2-verified-calculation';
+const BENCHMARK_VERSION='2.3-query-evidence';
 const source={question:'วิเคราะห์ข้อความต้นฉบับทั้งหมดว่ามีปัญหาอะไรบ้าง',topic:'all',scope:'file',allow_identifiers:false,approved:true,scanned_threads:3,candidate_threads:3,partial:false,threads:[
  {ref:'E1',comments:[{ref:'E1C1',text:'ขอแจ้งเปลี่ยนผู้เข้าร่วมจาก [บุคคล 1] เป็น [บุคคล 2]'}],rows:[{student_id:'[รหัส 1]',source_ref:'E1C1'}],total_comments:1,total_rows:1,unmatched_id_candidates:[]},
  {ref:'E2',comments:[{ref:'E2C1',text:'ขอแก้ประเภทกิจกรรมเป็นกตัญญู'}],rows:[{category:'ใจอาสา',source_ref:'E2C1'}],total_comments:1,total_rows:1,unmatched_id_candidates:[]},
