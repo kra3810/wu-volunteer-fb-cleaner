@@ -212,3 +212,17 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.attempt_timeout("review",48,repair=True),12)
         self.assertEqual(runtime.attempt_timeout("raw",-1),0)
         self.assertLess(runtime.REQUEST_DEADLINE+3,55)
+
+
+    def test_certification_transport_timeout_is_separate_from_interactive_timeout(self):
+        self.assertEqual(runtime.provider_timeout("plan",True),30)
+        self.assertEqual(runtime.provider_timeout("raw",True),35)
+        self.assertEqual(runtime.provider_timeout("plan"),18)
+        self.assertEqual(runtime.provider_timeout("raw"),30)
+        self.assertEqual(runtime.attempt_timeout("plan",48),15)
+
+    def test_certification_timeout_does_not_immediately_replay_request(self):
+        with patch.object(runtime,"invoke",AsyncMock(side_effect=runtime.Failure("timeout",15))) as invoke:
+            with self.assertRaisesRegex(runtime.Failure,"timeout"):
+                asyncio.run(runtime.probe(None,"plan","sys","user",900,diagnostic=True))
+            self.assertEqual(invoke.await_count,1)
