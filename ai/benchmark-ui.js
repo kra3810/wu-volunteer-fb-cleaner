@@ -41,6 +41,24 @@ async function request(config,endpoint,body){
   return await requestOnce(config,endpoint,body);
  }
 }
+// Only poll readiness while a user-initiated benchmark is active. No
+// generation requests are replayed, and no periodic keep-alive is installed.
+async function waitForModel(config,model){
+ const started=performance.now();
+ for(let checks=0;;checks++){
+  const status=verifyStatus(config,await request(config,'status'));
+  if(status.ready&&status.models.includes(model))return status;
+  const state=status.certification?.[model];
+  const remaining=60000-(performance.now()-started);
+  const retry=Number(state?.retry_in_seconds)||0;
+  const checking=state?.state==='pending'||state?.state==='checking';
+  const soon=state?.state==='retry_wait'&&retry>0&&retry*1000<=remaining-5000;
+  if(checks>=12||remaining<5000||!checking&&!soon)return verifyStatus(config,status,model);
+  if(checks===0)append(model+' · กำลังรับรองโมเดล ตรวจความพร้อมอัตโนมัติ (ยังไม่ส่งคำถาม)');
+  if(config.signal?.aborted)throw Error('Cancelled');
+  await sleep(Math.min(5000,remaining),config.signal);
+ }
+}
 /* CORE */
 const byId=id=>document.getElementById(id);
 let controller=null,lastResult=null;
@@ -80,7 +98,7 @@ async function run(mode){
  if(resume&&(!previous||previous.mode!=='live'))return;
  controller=new AbortController();const signal=controller.signal;
  const suite=resume?previous.suite:mode,live=suite!=='mock',budget={used:0,limit:suite==='smoke'?4:40,next:0};
- const config={signal,onStatusRetry:()=>append("การตรวจสถานะขัดข้อง · ลองเชื่อมต่ออีกครั้ง (ไม่ใช้โควตา AI)")},results=resume?previous.results.map(r=>({model:r.model,items:r.items.filter(x=>x.pass===true)})):[];
+ const config={signal,readyCheck:waitForModel,onStatusRetry:()=>append("การตรวจสถานะขัดข้อง · ลองเชื่อมต่ออีกครั้ง (ไม่ใช้โควตา AI)")},results=resume?previous.results.map(r=>({model:r.model,items:r.items.filter(x=>x.pass===true)})):[];
  byId('results').textContent='Benchmark '+BENCHMARK_VERSION+'\n';byId('download').disabled=true;buttonState(true);
  lastResult={benchmark_version:BENCHMARK_VERSION,mode:live?'live':'mock',suite,synthetic_only:true,gateway_requests:0,cancelled:false,results};
  const selected=cases.filter(c=>live?!c.mockOnly&&(suite!=='smoke'||c.id==='count'||c.id==='calculate'):true);
@@ -96,6 +114,8 @@ async function run(mode){
    allModels=knownModels.slice();
    models=selectedModel==='all'?allModels:allModels.filter(m=>m===selectedModel);
    if(!models.length)throw Error('ไม่พบโมเดลที่เลือก');
+   // A ready model can make progress while its peer is still certifying.
+   models.sort((a,b)=>Number(available.includes(b))-Number(available.includes(a)));
    append('พร้อมใช้งาน: '+(available.join(', ')||'ยังไม่มี'));
    for(const model of models)if(!available.includes(model)){
     const state=status.certification?.[model];

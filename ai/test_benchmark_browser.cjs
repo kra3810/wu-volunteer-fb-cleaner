@@ -141,7 +141,7 @@ test('browser smoke accepts active-scope count and emits version metadata',async
   return {ok:true,status:200,json:async()=>({model,runtime_instance:'instance-a',text:JSON.stringify({calls:[tool]})})};
  });
  const r=await h.run('smoke');
- assert.equal(r.benchmark_version,'2.5-gateway-recovery');assert.deepEqual(r.results.map(x=>x.passed),[2,2]);
+ assert.equal(r.benchmark_version,'2.6-readiness-wait');assert.deepEqual(r.results.map(x=>x.passed),[2,2]);
 });
 
 test('replay the real Gemini 3.1 calculation trace with preserved benchmark assertion',async()=>{
@@ -178,4 +178,40 @@ test('status retry recovers transient abort without replaying generation POST',a
  const r=await h.run('smoke');
  assert.equal(postCalls,3);assert.equal(r.results[0].skipped,2);assert.equal(r.results[1].passed,2);
  assert.equal(r.gateway_requests,3);
+});
+
+test('cold start certification completes after initial 503 without spending generation quota while waiting',async()=>{
+ let statuses=0,posts=0;
+ const h=setup(async(url,opts)=>{
+  if(url.endsWith('status')){
+   statuses++;
+   if(statuses<=3)return {ok:false,status:503,json:async()=>({runtime_protocol:2,runtime_instance:'instance-a',runtime_revision:'rev-a',ready:false,models:[],configured_models:models,certification:Object.fromEntries(models.map(m=>[m,{state:'checking',reason:'not_certified',retry_in_seconds:0}]))})};
+   return statusReply();
+  }
+  assert.ok(statuses>=4);posts++;
+  const b=JSON.parse(opts.body),model=models.find(x=>!b.exclude.includes(x));
+  const tool=JSON.parse(b.messages[1].content).question.includes('เปอร์เซ็นต์')?{kind:'calculate',scope:'all',numerator:'hidden',denominator:'rows'}:{kind:'count',scope:'all',metric:'active_students'};
+  return {ok:true,status:200,json:async()=>({model,runtime_instance:'instance-a',text:JSON.stringify({calls:[tool]})})};
+ });
+ const r=await h.run('smoke');
+ assert.equal(posts,4);assert.equal(r.gateway_requests,4);assert.deepEqual(r.results.map(x=>x.passed),[2,2]);
+ assert.match(h.nodes.get('results').textContent,/กำลังรับรองโมเดล/);
+});
+test('long certification backoff stays blocked without retrying provider',async()=>{
+ let statuses=0,posts=0;
+ const h=setup(async(url,opts)=>{
+  if(url.endsWith('status')){statuses++;return {ok:false,status:503,json:async()=>({runtime_protocol:2,runtime_instance:'instance-a',runtime_revision:'rev-a',ready:false,models:[],configured_models:models,certification:Object.fromEntries(models.map(m=>[m,{state:'retry_wait',reason:'not_certified',retry_in_seconds:120}]))})}}
+  posts++;throw Error('must not generate');
+ });
+ const r=await h.run('smoke');
+ assert.equal(statuses,3);assert.equal(posts,0);assert.deepEqual(r.results.map(x=>x.skipped),[2,2]);
+});
+test('readiness polling is bounded and never treats a still-checking model as certified',async()=>{
+ let statuses=0,posts=0;
+ const h=setup(async(url,opts)=>{
+  if(url.endsWith('status')){statuses++;return {ok:false,status:503,json:async()=>({runtime_protocol:2,runtime_instance:'instance-a',runtime_revision:'rev-a',ready:false,models:[],configured_models:models,certification:Object.fromEntries(models.map(m=>[m,{state:'checking',reason:'not_certified',retry_in_seconds:0}]))})}}
+  posts++;throw Error('must not generate');
+ });
+ const r=await h.run('smoke');
+ assert.equal(statuses,27);assert.equal(posts,0);assert.deepEqual(r.results.map(x=>x.skipped),[2,2]);
 });
