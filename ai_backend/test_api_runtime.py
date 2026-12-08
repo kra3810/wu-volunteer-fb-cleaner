@@ -103,3 +103,31 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(asyncio.run(runtime.generate(payload(False),None)).status_code,403)
                 self.assertEqual(asyncio.run(runtime.generate(payload(True),None)).status_code,200)
             self.assertEqual(invoke.await_count,1)
+
+    def test_failed_model_recertifies_without_retesting_healthy_model(self):
+        a=runtime.Target("gemini","gemini-3.5-flash-lite","fake")
+        b=runtime.Target("gemini","gemini-3.1-flash-lite","fake")
+        async def test():
+            with patch.object(runtime,"targets",return_value=[a,b]),patch.object(runtime,"certified",set()),patch.object(runtime,"certification_state",{}),patch.object(runtime.time,"monotonic",return_value=100) as clock:
+                async def certify(t):
+                    if t==a and clock.return_value==100:return "FAIL http_503"
+                    runtime.certified.add(t.id);return "PASS"
+                with patch.object(runtime,"certify",side_effect=certify) as call:
+                    await runtime.certification_round()
+                    self.assertEqual(runtime.certified,{b.id})
+                    self.assertEqual(runtime.certification_status()[a.id]["retry_in_seconds"],120)
+                    await runtime.certification_round()
+                    self.assertEqual(call.call_count,2)
+                    clock.return_value=221
+                    await runtime.certification_round()
+                    self.assertEqual(runtime.certified,{a.id,b.id})
+                    self.assertEqual(call.call_count,3)
+                    self.assertEqual(runtime.certification_status()[a.id]["state"],"ready")
+        asyncio.run(test())
+
+    def test_certification_backoff_bounded_and_quota_aware(self):
+        self.assertEqual(runtime.certification_delay(1,"http_503"),120)
+        self.assertEqual(runtime.certification_delay(2,"http_503"),240)
+        self.assertEqual(runtime.certification_delay(50,"http_503"),1800)
+        self.assertGreaterEqual(runtime.certification_delay(1,"local_rpd"),3600)
+        self.assertGreaterEqual(runtime.certification_delay(1,"http_401"),1800)
