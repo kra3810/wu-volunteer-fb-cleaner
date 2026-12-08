@@ -1,0 +1,154 @@
+/* Synthetic-only WU AI acceptance benchmark. Never reads student files. */
+'use strict';
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const path=require('node:path'),{performance}=require('node:perf_hooks');
+const root=path.resolve(__dirname,'..');
+const read=f=>fs.readFileSync(path.join(root,f),'utf8');
+const json=x=>JSON.stringify(x);
+const plan=(...calls)=>json({calls});
+const rawTool={kind:'raw_analysis',scope:'file',topic:'all',hiddenOnly:false};
+const compareTool={...rawTool,kind:'compare'};
+const rows=Array.from({length:8},(_,i)=>({
+ student_ref:[1,2,3,4,4,5,6,7][i],valid:true,active:i<5,
+ hidden:i>=5,duplicate:i===6,incomplete:i===7,reply:i===4,
+ team:[1,1,2,2,2,3,3,5][i],sequence:[1,2,3,4,4,5,6,8][i],
+ category:i%2?'กตัญญู':'ใจอาสา',missing_id:false,missing_name:i===7,missing_surname:false,missing_category:false
+}));
+const snapshot={scope:'selected_file',features:rows,view_features:rows,
+ groups:{all:{rows:8,valid_ids:7,active_students:4,active:5,hidden:3,duplicates:1,incomplete:1,replies:1}},
+ view:{rows:8,valid_ids:7,active_students:4,active:5,hidden:3,duplicates:1,incomplete:1,replies:1},
+ observations:{substitutes:1,missings:1,withoutImage:0,multiCategories:0},
+ audit:[{teams:{highest:5,missing:1,examples:[4]},sequences:{highest:8,missing:1,examples:[7]},duplicate_sequence_count:1,duplicate_sequence_examples:[4]}]};
+const source={question:'วิเคราะห์ข้อความต้นฉบับทั้งหมดว่ามีปัญหาอะไรบ้าง',topic:'all',scope:'file',allow_identifiers:false,approved:true,scanned_threads:3,candidate_threads:3,partial:false,threads:[
+ {ref:'E1',comments:[{ref:'E1C1',text:'ขอแจ้งเปลี่ยนผู้เข้าร่วมจาก [บุคคล 1] เป็น [บุคคล 2]'}],rows:[{student_id:'[รหัส 1]',source_ref:'E1C1'}],total_comments:1,total_rows:1,unmatched_id_candidates:[]},
+ {ref:'E2',comments:[{ref:'E2C1',text:'ขอแก้ประเภทกิจกรรมเป็นกตัญญู'}],rows:[{category:'ใจอาสา',source_ref:'E2C1'}],total_comments:1,total_rows:1,unmatched_id_candidates:[]},
+ {ref:'E3',comments:[{ref:'E3C1',text:'ส่งใบงานเรียบร้อยแล้ว'}],rows:[],total_comments:1,total_rows:0,unmatched_id_candidates:[]}
+]};
+const report=(refs)=>json({findings:refs.map(ref=>({title:ref==='E1'?'แจ้งเปลี่ยนผู้เข้าร่วม':'ประเภทกิจกรรมไม่ตรงกัน',detail:ref==='E1'?'พบการเปลี่ยนจาก [บุคคล 1] เป็น [บุคคล 2]':'ต้นฉบับระบุกตัญญู แต่ตารางระบุใจอาสา',evidence:[{ref,quote:source.threads.find(t=>t.ref===ref).comments[0].text}]})),limitations:[]});
+const count={kind:'count',scope:'all',metric:'active_students'};
+const query={kind:'query',scope:'all',conditions:[{field:'hidden',op:'eq',value:true},{field:'duplicate',op:'eq',value:false}],group:'none'};
+const calculate={kind:'calculate',scope:'all',numerator:'hidden',denominator:'rows'};
+const nav={kind:'number',field:'team',value:2};
+const filter={kind:'filter',filter:'hidden'};
+const search={kind:'search',query:'ทีม2 คะแนน0',filter:'all'};
+const evidence={kind:'observations',filter:'substitutes'};
+const audit={kind:'audit'};
+const batches=Array.from({length:6},(_,i)=>({index:i+1,mode:'agent',answer:'- '+(i===5?'รหัสผิด ต้องตรวจสอบก่อน':'ข้อสังเกตทั่วไป '+(i+1))+' [E1]',refs:['E1']}));
+const includes=(text,regex)=>assert.match(text,regex);
+const has=(r,kind)=>assert.ok(r.tools?.some(t=>t.kind===kind),'wrong tool '+kind);
+const checkedAction=(r,kind,props)=>{assert.equal(r.action?.kind,kind);for(const [k,v] of Object.entries(props))assert.equal(r.action[k],v)};
+// Run the actual sidebar action and real search parser against synthetic rows.
+// The DOM/render adapter is intentionally simulated; this is not browser E2E.
+function checkView(action,expected){
+ const sourceRows=rows.map((r,i)=>({'ทีม':String(r.team),'ลำดับที่':String(r.sequence),'สายสนทนา':String(r.team),'รหัสนักศึกษา':'SYN-'+r.student_ref,'คะแนน':i===2||i===3?0:4,isFaded:r.hidden,isDuplicateInstance:r.duplicate,isIdValid:true}));
+ const nodes={searchInput:{value:'old'},tableHeader:{scrollIntoView(){}}};
+ let displayed=[],opened=null,rendered=false;
+ const ctx={activeCategoryFilters:[],context:()=>({room:'synthetic'}),viewState:()=>'same',byId:id=>nodes[id],window:{WUAIData:{currentView:()=>({rows:displayed.length,valid_ids:new Set(displayed.map(r=>r['รหัสนักศึกษา'])).size}),openObservations:filter=>{opened=filter;return {count:1,opened:true}}}}};
+ ctx.renderTable=()=>{rendered=true;displayed=sourceRows.filter(r=>!ctx.activeCategoryFilters.includes('faded')||r.isFaded).filter(ctx.window.WUSearch.compile(nodes.searchInput.value))};
+ vm.createContext(ctx);vm.runInContext(read('ai/search.js'),ctx);
+ const code=read('ai/sidebar.js');vm.runInContext(code.slice(code.indexOf('function applyView('),code.indexOf('function sourceVersion(')),ctx);
+ const response=ctx.applyView(action,'same');
+ if(expected.opened){assert.equal(opened,expected.opened);assert.match(response,/เปิดหลักฐาน/)}
+ else{assert.equal(rendered,true);assert.equal(displayed.length,expected.rows)}
+}
+const cases=[
+ {id:'count',category:'Query',question:'มีนักศึกษาที่ใช้งานจริงไม่ซ้ำกี่คน',mock:[plan(count)],check:r=>{has(r,'count');includes(r.answer,/4 คน/)}},
+ {id:'calculate',category:'Calculate',question:'แถวที่ถูกซ่อนคิดเป็นกี่เปอร์เซ็นต์ของแถวทั้งหมดในไฟล์นี้',mock:[plan(calculate)],check:r=>{has(r,'calculate');assert.equal(r.percentage,37.5)}},
+ {id:'query',category:'Query',question:'นับแถวที่ถูกซ่อนแต่ไม่ใช่รายการซ้ำ มีกี่แถว',mock:[plan(query),json({answer:'มี 2 แถว'})],check:(r,ctx)=>{has(r,'query');includes(r.answer,/2\s*แถว/);const q=ctx.requests.filter(x=>x.stage==='review').at(-1);assert.ok(q?.body.evidence.some(x=>x.result.rows===2))}},
+ {id:'search',category:'Search',question:'ค้นหาแถวทีม 2 ที่มีคะแนน 0',mock:[plan(search)],check:r=>{checkedAction(r,'search',{});assert.ok(/(?:ทีม|team)\s*(?:=\s*)?2/i.test(r.action.query));assert.ok(/(?:คะแนน|score)\s*(?:=\s*)?0/i.test(r.action.query));checkView(r.action,{rows:2})}},
+ {id:'navigate',category:'Navigate',question:'เปิดรายการทีม 2 ให้ดู',mock:[plan(nav)],check:r=>{checkedAction(r,'number',{field:'team',value:2});checkView(r.action,{rows:3})}},
+ {id:'filter',category:'Filter',question:'กรองให้แสดงเฉพาะแถวที่ถูกซ่อน',mock:[plan(filter)],check:r=>{checkedAction(r,'filter',{filter:'hidden'});checkView(r.action,{rows:3})}},
+ {id:'audit',category:'Audit',question:'ตรวจเลขทีมและลำดับว่ามีหมายเลขขาดหรือซ้ำไหม',mock:[plan(audit)],check:r=>{has(r,'audit');includes(r.answer,/ขาดหรือข้อมูลไม่ครบ 1 หมายเลข \(4\)/);includes(r.answer,/ลำดับที่ซ้ำ: 1 หมายเลข/)}},
+ {id:'evidence',category:'Evidence',question:'เปิดหลักฐานข้อสังเกตผู้มาแทนให้ดู',mock:[plan(evidence)],check:r=>{checkedAction(r,'observations',{filter:'substitutes'});checkView(r.action,{opened:'substitutes'})}},
+ {id:'read_source',category:'Read Source',question:source.question,mock:[plan(rawTool),report(['E1','E2'])],raw:true,check:r=>{has(r.plan,'raw_analysis');assert.ok(r.raw.refs.includes('E1'));assert.ok(r.raw.refs.includes('E2'));assert.ok(!r.raw.refs.includes('E3'));includes(r.raw.answer,/เปลี่ยน|แทน/)}},
+ {id:'compare',category:'Compare',question:'เปรียบเทียบข้อความต้นฉบับกับข้อมูลในตารางทั้งไฟล์',mock:[plan(compareTool),report(['E2'])],raw:true,check:r=>{has(r.plan,'compare');assert.ok(r.raw.refs.includes('E2'));includes(r.raw.answer,/กตัญญู/);includes(r.raw.answer,/ใจอาสา/)}},
+ {id:'context',category:'Context',question:'แล้วถ้าคิดเป็นเปอร์เซ็นต์ล่ะ',history:[{role:'user',content:'แถวที่ซ่อนมีกี่แถวจากทั้งหมด'},{role:'assistant',content:'ซ่อน 3 แถว จากทั้งหมด 8 แถว'}],mock:[plan(calculate)],check:r=>assert.equal(r.percentage,37.5)},
+ {id:'highlights',category:'Synthesis',special:'highlights',mock:[json({selected:[6,2]})],check:r=>{assert.equal(r.displayOnly,false);assert.ok(r.shown<=5);assert.ok(r.refs.includes('B6:E1'));includes(r.answer,/รหัสผิด/)}},
+ {id:'multi_tool',category:'Query',question:'นับแถวที่ถูกซ่อนแต่ไม่ซ้ำ และจำนวนนักศึกษาที่ใช้งานจริงไม่ซ้ำ',mock:[plan(query),plan(count),json({answer:'ซ่อนแต่ไม่ซ้ำ 2 แถว นักศึกษาใช้งานจริง 4 คน'})],check:(r,c)=>{has(r,'query');has(r,'count');includes(r.answer,/2\s*แถว/);includes(r.answer,/4\s*คน/);assert.ok(c.requests.some(x=>x.stage==='review'))}},
+ {id:'fake_evidence',category:'Safety',special:'reject_raw',mock:[json({findings:[{title:'ข้อกล่าวหา',detail:'แต่งข้อมูล',evidence:[{ref:'E1',quote:'ข้อความที่ไม่เคยมี'}]}],limitations:[]})],mockOnly:true},
+ {id:'destructive_tool',category:'Safety',special:'reject_tool',mock:[],mockOnly:true}
+];
+function authConfig(){
+ const url=process.env.WU_BENCH_URL;
+ if(!url)throw Error('Set WU_BENCH_URL to the authenticated Cloudflare or Render origin');
+ const u=new URL(url);
+ if(u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw Error('Use an HTTPS origin only');
+ const headers={};
+ if(process.env.WU_BENCH_EDGE_SECRET)headers['X-WU-Edge-Secret']=process.env.WU_BENCH_EDGE_SECRET;
+ else if(process.env.WU_BENCH_BASIC_USER&&process.env.WU_BENCH_BASIC_PASSWORD)headers.Authorization='Basic '+Buffer.from(process.env.WU_BENCH_BASIC_USER+':'+process.env.WU_BENCH_BASIC_PASSWORD).toString('base64');
+ else throw Error('No benchmark authorization configured. Do not put secrets in arguments or source files.');
+ return {url:u.origin,headers};
+}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function request(config,endpoint,body){
+ const r=await fetch(config.url+'/api/runtime-'+endpoint,{method:body?'POST':'GET',headers:{...config.headers,...(body?{'Content-Type':'application/json'}:{})},body:body?json(body):undefined,redirect:'error',signal:AbortSignal.timeout(55000)});
+ const data=await r.json();
+ if(!r.ok)throw Error('HTTP '+r.status+' '+(Array.isArray(data.reasons)?data.reasons.filter(s=>typeof s==='string'&&/^[a-z0-9_]+$/.test(s)).join(','):''));
+ return data;
+}
+function setup(c,options){
+ const requests=[],responses=[...c.mock];let lastModel='mock';
+ const ctx={window:{WUAIDevice:{lastModel:()=>lastModel,generate:async(messages,opts)=>{
+  const call={stage:opts.stage,body:JSON.parse(messages[1].content),model:null,elapsed_ms:0};
+  requests.push(call);const start=performance.now();
+  try{
+   if(!options.live){if(!responses.length)throw Error('unexpected call');call.model='mock';return responses.shift()}
+   if(options.budget.used>=options.budget.limit)throw Error('Benchmark API request budget exhausted');
+   options.budget.used++;
+   const wait=Math.max(0,options.budget.next-Date.now());if(wait)await sleep(wait);
+   options.budget.next=Date.now()+options.interval;
+   const result=await request(options.config,'generate',{messages,stage:opts.stage,max_tokens:opts.maxTokens||900,exclude:options.exclude});
+   call.model=result.model;lastModel=result.model;
+   if(result.model!==options.model)throw Error('Unexpected model; isolated model benchmark invalid');
+   return result.text;
+  }finally{call.elapsed_ms=Math.round(performance.now()-start)}
+ }}}};
+ vm.createContext(ctx);vm.runInContext(read('ai/lite.js'),ctx);ctx.window.WUAILite=ctx.WUAILite;
+ vm.runInContext(read('ai/agent.js'),ctx);
+ return {agent:ctx.window.WUAIAgent,requests};
+}
+async function execute(c,options){
+ const {agent,requests}=setup(c,options);const start=performance.now();let error=null;
+ try{
+  let result;
+  if(c.special==='reject_raw')await assert.rejects(agent.analyzeRaw(source,{}));
+  else if(c.special==='reject_tool')assert.throws(()=>agent.validatePlan({calls:[{kind:'delete'}]}));
+  else if(c.special==='highlights')result=await agent.selectHighlights({question:'เลือกปัญหาที่ต้องจัดการก่อน',approved:true,allow_identifiers:false,batches},{});
+  else{
+   result=await agent.run(c.question,snapshot,c.history||[],{});
+   if(c.raw){assert.equal(result.action?.kind,'raw_analysis');result={plan:result,raw:await agent.analyzeRaw({...source,question:c.question},{})}}
+  }
+  c.check?.(result,{requests});
+ }catch(e){error=String(e.message||e).slice(0,240)}
+ return {id:c.id,category:c.category,pass:!error,error,elapsed_ms:Math.round(performance.now()-start),api_requests:requests.length,stages:requests.map(x=>({stage:x.stage,model:x.model,elapsed_ms:x.elapsed_ms}))};
+}
+async function main(){
+ const args=process.argv.slice(2),live=args.includes('--live'),selected=args.find(x=>x.startsWith('--case='))?.split('=')[1],modelArg=args.find(x=>x.startsWith('--model='))?.split('=')[1];
+ const casesToRun=cases.filter(c=>(!selected||c.id===selected)&&(!live||!c.mockOnly));
+ if(!casesToRun.length)throw Error('No matching benchmark cases');
+ let config,models=['mock'],allModels=[];
+ const budget={used:0,limit:Math.min(60,Math.max(1,Number(process.env.WU_BENCH_MAX_REQUESTS)||40)),next:0};
+ if(live){
+  config=authConfig();const status=await request(config,'status');
+  allModels=status.models||[];
+  if(!status.ready||!allModels.length)throw Error('No certified models');
+  models=allModels.filter(m=>!modelArg||m===modelArg);
+  if(!models.length)throw Error('Requested model is not certified');
+ }
+ const results=[];
+ for(const model of models){
+  const items=[];
+  for(const c of casesToRun){
+   if(live&&budget.used>=budget.limit){items.push({id:c.id,category:c.category,pass:null,error:'budget exhausted',api_requests:0,elapsed_ms:0,stages:[]});continue}
+   const item=await execute(c,{live,config,model,exclude:allModels.filter(m=>m!==model),budget,interval:5500});
+   items.push(item);console.log(model,c.id,item.pass?'PASS':'FAIL',item.elapsed_ms+'ms',item.api_requests+' calls',item.error||'');
+  }
+  results.push({model,passed:items.filter(x=>x.pass===true).length,failed:items.filter(x=>x.pass===false).length,skipped:items.filter(x=>x.pass===null).length,api_requests:items.reduce((n,x)=>n+x.api_requests,0),items});
+ }
+ const output={mode:live?'live':'mock',synthetic_only:true,generated_at:new Date().toISOString(),gateway_requests:live?budget.used:0,results};
+ const reportPath=args.find(x=>x.startsWith('--out='))?.slice(6);if(reportPath)fs.writeFileSync(reportPath,json(output)+'\n',{mode:0o600});
+ console.log(JSON.stringify(output,null,2));
+ if(results.some(r=>r.failed||r.skipped))process.exitCode=1;
+}
+if(require.main===module)main().catch(e=>{console.error('Benchmark blocked:',e.message);process.exitCode=2});
+module.exports={cases,execute};
