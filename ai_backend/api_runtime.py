@@ -1,6 +1,9 @@
 import asyncio, hmac, json, logging, os, re, time
 from dataclasses import dataclass
 from typing import Literal
+from collections import deque
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -10,6 +13,26 @@ log=logging.getLogger("uvicorn.error")
 certified=set()
 cooldown={}
 gate=asyncio.Lock()
+# Local guard; provider quotas are shared across all clients of the project.
+LIMITS={"gemini-3.5-flash-lite":(12,450),"gemini-3.1-flash-lite":(12,450),"gemini-3.6-flash":(4,18)}
+usage={}
+def quota_reserve(t,now=None,day=None):
+    if t.provider!="gemini" or t.model not in LIMITS:return
+    now=time.monotonic() if now is None else now
+    day=day or datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
+    state=usage.setdefault(t.id,{"day":day,"count":0,"minute":deque()})
+    if state["day"]!=day:state.update(day=day,count=0)
+    q=state["minute"]
+    while q and now-q[0]>=60:q.popleft()
+    rpm,rpd=LIMITS[t.model]
+    if state["count"]>=rpd:raise Failure("local_rpd")
+    if len(q)>=rpm:raise Failure("local_rpm")
+    q.append(now);state["count"]+=1
+def quota_status(t):
+    if t.provider!="gemini" or t.model not in LIMITS:return None
+    rpm,rpd=LIMITS[t.model];day=datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
+    state=usage.get(t.id,{})
+    return {"rpm_limit":rpm,"rpd_limit":rpd,"rpm_used_local":sum(time.monotonic()-x<60 for x in state.get("minute",[])),"rpd_used_local":state.get("count",0) if state.get("day")==day else 0}
 @dataclass(frozen=True)
 class Target:
     provider:str
@@ -21,7 +44,7 @@ def targets():
     out=[]
     key=os.getenv("GEMINI_API_KEY","").strip()
     if key:
-        for m in [os.getenv("WU_AI_AGENT_MODEL",""),"gemini-3.5-flash-lite","gemini-3.1-flash-lite"]:
+        for m in ["gemini-3.5-flash-lite","gemini-3.1-flash-lite"]:
             if re.fullmatch(r"gemini-[A-Za-z0-9.-]+",m) and not any(t.model==m for t in out):
                 out.append(Target("gemini",m,key))
     for p,k,m in [("groq","GROQ_API_KEY","WU_AI_GROQ_MODEL"),("openrouter","OPENROUTER_API_KEY","WU_AI_OPENROUTER_MODEL")]:
@@ -46,10 +69,7 @@ def parse(text):
     fence=chr(96)*3
     if text.startswith(fence):text=re.sub(r"^"+fence+r"(?:json)?\s*","",text,flags=re.I);text=re.sub(r"\s*"+fence+r"$","",text)
     return json.loads(text)
-def plan_ok(obj):
-    kinds={"summary","count","audit","observations","observation_count","filter","search","number","query","raw_analysis","help","chat"}
-    if not isinstance(obj,dict) or set(obj)!={"calls"} or not isinstance(obj["calls"],list) or not 1<=len(obj["calls"])<=3:return False
-    rules={
+TOOL_RULES={
         "summary":{"scope":{"all","view","active","hidden","duplicate","incomplete"}},
         "count":{"scope":{"all","view","active","hidden","duplicate","incomplete"},"metric":{"rows","valid_ids","active_students","active","hidden","duplicates","incomplete","replies"}},
         "audit":{},"help":{},"chat":{},
@@ -61,6 +81,37 @@ def plan_ok(obj):
         "raw_analysis":{"scope":{"file","view"},"topic":{"all","substitution","missing","correction","score"},"hiddenOnly":bool},
         "query":{"scope":{"all","view"},"conditions":list,"group":{"none","category","team","reply","duplicate","incomplete","hidden","active"}}
     }
+
+def obj_schema(properties):
+    return {"type":"object","properties":properties,"required":list(properties),"additionalProperties":False}
+def arr_schema(item,minimum=0,maximum=None):
+    d={"type":"array","items":item,"minItems":minimum}
+    if maximum is not None:d["maxItems"]=maximum
+    return d
+STR={"type":"string"}
+def schema_for(stage):
+    cond=obj_schema({"field":STR,"op":{"type":"string","enum":["eq","ne","gt","gte","lt","lte"]},"value":{"anyOf":[STR,{"type":"integer"},{"type":"boolean"}]}})
+    def arg(k,v):
+        if isinstance(v,set):return {"type":"string","enum":sorted(v)}
+        if v is str:return STR
+        if v is bool:return {"type":"boolean"}
+        if v is int:return {"type":"integer","minimum":0,"maximum":1000000}
+        if v is list:return arr_schema(cond,0,5)
+        raise ValueError(k)
+    if stage in {"plan","review"}:
+        alternatives=[obj_schema({"kind":{"type":"string","enum":[name]},**{k:arg(k,v) for k,v in rule.items()}}) for name,rule in TOOL_RULES.items()]
+        plan=obj_schema({"calls":arr_schema({"anyOf":alternatives},1,3)})
+        return plan if stage=="plan" else {"anyOf":[plan,obj_schema({"answer":STR})]}
+    if stage=="raw":
+        evidence=obj_schema({"ref":STR,"quote":STR})
+        finding=obj_schema({"title":STR,"detail":STR,"evidence":arr_schema(evidence,1,4)})
+        return obj_schema({"findings":arr_schema(finding,0,4),"limitations":arr_schema(STR)})
+    return None
+
+def plan_ok(obj):
+    kinds={"summary","count","audit","observations","observation_count","filter","search","number","query","raw_analysis","help","chat"}
+    if not isinstance(obj,dict) or set(obj)!={"calls"} or not isinstance(obj["calls"],list) or not 1<=len(obj["calls"])<=3:return False
+    rules=TOOL_RULES
     for c in obj["calls"]:
         if not isinstance(c,dict) or not isinstance(c.get("kind"),str) or c["kind"] not in rules:return False
         rule=rules[c["kind"]]
@@ -115,6 +166,7 @@ def validate(stage,text,user):
     except (ValueError,KeyError,TypeError,AttributeError):raise Failure("invalid_output") from None
     return text
 async def invoke(t,stage,system,user,max_tokens,diagnostic=False):
+    quota_reserve(t)
     json_mode=stage in {"plan","review","raw"}
     native=t.provider=="gemini" and os.getenv("WU_AI_GEMINI_PROTOCOL","native")=="native"
     if native:
@@ -123,8 +175,7 @@ async def invoke(t,stage,system,user,max_tokens,diagnostic=False):
         config={"temperature":0.2,"maxOutputTokens":max_tokens}
         if json_mode:
             config["responseMimeType"]="application/json"
-            if stage=="plan":
-                config["responseSchema"]={"type":"OBJECT","properties":{"calls":{"type":"ARRAY","items":{"type":"OBJECT","properties":{"kind":{"type":"STRING","enum":["summary","count","audit","observations","observation_count","filter","search","number","query","raw_analysis","help","chat"]},"scope":{"type":"STRING"},"metric":{"type":"STRING"},"filter":{"type":"STRING"},"query":{"type":"STRING"},"field":{"type":"STRING"},"value":{"type":"INTEGER"},"topic":{"type":"STRING"},"hiddenOnly":{"type":"BOOLEAN"},"group":{"type":"STRING"},"conditions":{"type":"ARRAY","items":{"type":"OBJECT","properties":{"field":{"type":"STRING"},"op":{"type":"STRING"},"value":{"anyOf":[{"type":"STRING"},{"type":"INTEGER"},{"type":"BOOLEAN"}]}},"required":["field","op","value"]}}},"required":["kind"]},"minItems":1,"maxItems":3}},"required":["calls"]}
+            config["responseJsonSchema"]=schema_for(stage)
         if re.fullmatch(r"gemini-3\.[15]-flash-lite",t.model):config["thinkingConfig"]={"thinkingLevel":"MINIMAL"}
         body={"systemInstruction":{"parts":[{"text":system}]},"contents":[{"role":"user","parts":[{"text":user}]}],"generationConfig":config}
     else:
@@ -163,8 +214,12 @@ async def probe(t,stage,system,user,max_tokens,diagnostic=False):
         try:
             return await invoke(t,stage,system,user,max_tokens,diagnostic=diagnostic)
         except Failure as e:
-            if attempt or e.reason not in {"network","http_502","http_503","http_504"}:raise
-            await asyncio.sleep(1)
+            if attempt:raise
+            if e.reason==stage+"_invalid_output":
+                system+="\nReturn exactly the required JSON schema or exact source lines. No extra keys, prose, or markdown."
+            elif e.reason in {"network","http_502","http_503","http_504"}:
+                await asyncio.sleep(1)
+            else:raise
 
 async def certify(t):
     start=time.monotonic()
@@ -189,11 +244,9 @@ async def certify(t):
     log.info("WU_RUNTIME_CERT %s %s %.2fs",t.id,result,time.monotonic()-start)
 async def startup():
     if os.getenv("WU_AI_RUNTIME_ENABLED")!="1":return
-    approved={s.strip() for s in os.getenv("WU_AI_CERTIFIED_MODELS","").split(",") if s.strip()}
-    certified.update(t.id for t in targets() if t.id in approved)
     if os.getenv("WU_AI_CERTIFY")=="1":
         for t in targets():
-            if t.id not in certified:await certify(t)
+            if t.id not in certified and t.provider=="gemini":await certify(t)
     log.info("WU_RUNTIME_READY %s",json.dumps(sorted(certified)))
 def auth(request):
     secret=os.getenv("WU_AI_EDGE_SECRET","")
@@ -202,7 +255,7 @@ def auth(request):
 async def status(request:Request):
     if not auth(request):return JSONResponse({"detail":"Trusted gateway required"},403)
     models=[t.id for t in targets() if t.id in certified and t.provider=="gemini"]
-    return JSONResponse({"ready":bool(models),"models":models,"certified_candidates":sorted(certified)},200 if models else 503)
+    return JSONResponse({"ready":bool(models),"models":models,"certified_candidates":sorted(certified),"quota_local":{t.id:quota_status(t) for t in targets() if t.provider=="gemini"}},200 if models else 503)
 @router.post("/api/runtime-generate")
 async def generate(payload:Generate,request:Request):
     if not auth(request):return JSONResponse({"detail":"Trusted gateway required"},403)
@@ -215,15 +268,24 @@ async def generate(payload:Generate,request:Request):
     eligible=[t for t in targets() if t.id in certified and t.id not in payload.exclude and t.provider=="gemini"]
     if not eligible:return JSONResponse({"detail":"ยังไม่มีโมเดลที่ผ่านการทดสอบและได้รับอนุญาตสำหรับงานนี้"},503)
     tried=[]
-    async with gate:
+    try:
+        await asyncio.wait_for(gate.acquire(),timeout=3)
+    except asyncio.TimeoutError:
+        return JSONResponse({"detail":"AI กำลังประมวลผลคำขออื่น กรุณาลองใหม่"},503)
+    try:
         for t in eligible:
             if cooldown.get(t.id,0)>time.monotonic():continue
             tried.append(t.id)
             try:
-                text=await invoke(t,payload.stage,system,user,payload.max_tokens)
+                text=await asyncio.wait_for(invoke(t,payload.stage,system,user,payload.max_tokens),timeout=15)
                 return JSONResponse({"text":text,"model":t.id,"attempted":tried})
+            except asyncio.TimeoutError:
+                cooldown[t.id]=time.monotonic()+15
+                log.info("WU_RUNTIME_FAILURE %s %s timeout",t.id,payload.stage)
             except Failure as e:
                 if e.retry:cooldown[t.id]=time.monotonic()+e.retry
                 log.info("WU_RUNTIME_FAILURE %s %s %s",t.id,payload.stage,e.reason)
+    finally:
+        gate.release()
     return JSONResponse({"detail":"AI ที่ผ่านการทดสอบยังตอบงานนี้ไม่ได้หรือโควตาเต็ม กรุณาลองใหม่ภายหลัง","attempted":tried},503)
 

@@ -16,8 +16,46 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(asyncio.run(runtime.probe(None,"plan","sys","user",900)),"ok")
             self.assertEqual(invoke.await_count,2)
     def test_certification_does_not_retry_quota_or_invalid_output(self):
-        for reason in ("quota","plan_invalid_output","http_400"):
+        for reason in ("quota","http_400"):
             with self.subTest(reason=reason),patch.object(runtime,"invoke",AsyncMock(side_effect=runtime.Failure(reason))) as invoke:
                 with self.assertRaises(runtime.Failure):
                     asyncio.run(runtime.probe(None,"plan","sys","user",900))
                 self.assertEqual(invoke.await_count,1)
+
+    def test_schema_rejects_wrong_raw_root_and_extra_tool_keys(self):
+        from jsonschema import validate, ValidationError
+        validate({"findings":[],"limitations":["no evidence"]},runtime.schema_for("raw"))
+        with self.assertRaises(ValidationError):validate([],runtime.schema_for("raw"))
+        validate({"calls":[{"kind":"filter","filter":"hidden"}]},runtime.schema_for("plan"))
+        with self.assertRaises(ValidationError):validate({"calls":[{"kind":"filter","filter":"hidden","fields":[]}]},runtime.schema_for("plan"))
+        validate({"answer":"ok"},runtime.schema_for("review"))
+    def test_local_quota_isolated_and_rolls_over(self):
+        runtime.usage.clear()
+        a=runtime.Target("gemini","gemini-3.5-flash-lite","fake")
+        b=runtime.Target("gemini","gemini-3.1-flash-lite","fake")
+        with patch.dict(runtime.LIMITS,{a.model:(2,3),b.model:(2,3)}):
+            runtime.quota_reserve(a,0,"day1")
+            runtime.quota_reserve(a,1,"day1")
+            with self.assertRaisesRegex(runtime.Failure,"local_rpm"):runtime.quota_reserve(a,2,"day1")
+            runtime.quota_reserve(b,2,"day1")
+            runtime.quota_reserve(a,61,"day1")
+            with self.assertRaisesRegex(runtime.Failure,"local_rpd"):runtime.quota_reserve(a,122,"day1")
+            runtime.quota_reserve(a,122,"day2")
+        runtime.usage.clear()
+    def test_probe_corrects_invalid_output_once(self):
+        with patch.object(runtime,"invoke",AsyncMock(side_effect=[runtime.Failure("plan_invalid_output"),"ok"])) as invoke:
+            self.assertEqual(asyncio.run(runtime.probe(None,"plan","sys","user",900)),"ok")
+            self.assertIn("exactly",invoke.await_args.args[2])
+            self.assertEqual(invoke.await_count,2)
+
+    def test_runtime_failover_preserves_original_messages_and_stage(self):
+        a=runtime.Target("gemini","gemini-3.5-flash-lite","fake")
+        b=runtime.Target("gemini","gemini-3.1-flash-lite","fake")
+        payload=runtime.Generate(messages=[{"role":"system","content":"instructions"},{"role":"user","content":"prior tool evidence"}],stage="review")
+        runtime.cooldown.clear()
+        with patch.object(runtime,"auth",return_value=True),patch.object(runtime,"targets",return_value=[a,b]),patch.object(runtime,"certified",{a.id,b.id}),patch.object(runtime,"invoke",AsyncMock(side_effect=[runtime.Failure("quota",60),'{"answer":"ok"}'])) as call:
+            response=asyncio.run(runtime.generate(payload,None))
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(json.loads(response.body)["model"],b.id)
+            self.assertEqual(call.await_args_list[0].args[1:],call.await_args_list[1].args[1:])
+        runtime.cooldown.clear()
