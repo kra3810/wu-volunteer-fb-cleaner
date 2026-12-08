@@ -138,19 +138,44 @@ def plan_ok(obj):
                     if type(v) is not bool or op not in {"eq","ne"}:return False
                 else:return False
     return len(obj["calls"])==1 or not any(c["kind"] in {"filter","search","observations","number","raw_analysis","compare","help","chat"} for c in obj["calls"])
-def raw_ok(obj,payload):
-    if not isinstance(obj,dict) or set(obj)!={"findings","limitations"}:return False
-    if not isinstance(obj["findings"],list) or not 0<=len(obj["findings"])<=4 or not isinstance(obj["limitations"],list) or not all(isinstance(x,str) for x in obj["limitations"]):return False
-    if not obj["findings"] and not obj["limitations"]:return False
-    source={t["ref"]:[c.get("text","") for c in t.get("comments",[])] for t in payload.get("threads",[])}
-    for f in obj["findings"]:
-        if not isinstance(f,dict) or set(f)!={"title","detail","evidence"}:return False
-        if not all(isinstance(f[k],str) and f[k].strip() for k in ("title","detail")):return False
-        if not isinstance(f["evidence"],list) or not 1<=len(f["evidence"])<=4:return False
+def normalize_raw(obj,payload):
+    """Accept actual comment IDs or thread IDs; return canonical thread references.
+    Whitespace-only differences are restored to the verbatim source, never fuzzy matched.
+    """
+    if not isinstance(obj,dict) or set(obj)!={"findings","limitations"}:raise ValueError("shape")
+    findings=obj["findings"];limitations=obj["limitations"]
+    if not isinstance(findings,list) or len(findings)>4 or not isinstance(limitations,list) or not all(isinstance(x,str) for x in limitations):raise ValueError("shape")
+    source={}
+    for t in payload.get("threads",[]):
+        ref=t["ref"]
+        source[ref]=(ref,[c.get("text","") for c in t.get("comments",[])])
+        for c in t.get("comments",[]):
+            if isinstance(c.get("ref"),str) and c["ref"]!=ref:source[c["ref"]]=(ref,[c.get("text","")])
+    if not findings and not limitations:
+        limitations.append("ไม่พบประเด็นที่ยืนยันได้จากข้อความชุดนี้")
+    for f in findings:
+        if not isinstance(f,dict) or set(f)!={"title","detail","evidence"}:raise ValueError("finding_shape")
+        if not all(isinstance(f[k],str) and f[k].strip() for k in ("title","detail")):raise ValueError("finding_text")
+        if not isinstance(f["evidence"],list) or not 1<=len(f["evidence"])<=4:raise ValueError("evidence_shape")
         for e in f["evidence"]:
-            if not isinstance(e,dict) or set(e)!={"ref","quote"} or not isinstance(e["quote"],str) or not 2<=len(e["quote"])<=350:return False
-            if e["ref"] not in source or not any(e["quote"] in s for s in source[e["ref"]]):return False
-    return True
+            if not isinstance(e,dict) or set(e)!={"ref","quote"} or not isinstance(e["quote"],str) or not 2<=len(e["quote"])<=350:raise ValueError("quote_shape")
+            if not isinstance(e["ref"],str) or e["ref"] not in source:raise ValueError("unknown_ref")
+            thread,comments=source[e["ref"]]
+            quote=e["quote"].strip()
+            if len(quote)<2:raise ValueError("quote_shape")
+            match=None
+            for comment in comments:
+                if quote in comment:match=quote;break
+                # Match literal non-whitespace characters, allowing spacing changes only.
+                pattern=r"\s+".join(re.escape(x) for x in quote.split())
+                found=re.search(pattern,comment)
+                if found and 2<=len(found.group())<=350:match=found.group();break
+            if match is None:raise ValueError("quote_mismatch")
+            e["ref"]=thread;e["quote"]=match
+    return obj
+def raw_ok(obj,payload):
+    try:normalize_raw(obj,payload);return True
+    except (ValueError,KeyError,TypeError,AttributeError):return False
 def validate(stage,text,user):
     if not text.strip():raise Failure("empty")
     try:
@@ -158,7 +183,12 @@ def validate(stage,text,user):
         if stage=="review":
             obj=parse(text)
             if not (plan_ok(obj) or isinstance(obj,dict) and set(obj)=={"answer"} and isinstance(obj["answer"],str) and obj["answer"].strip()):raise ValueError()
-        if stage=="raw" and not raw_ok(parse(text),json.loads(user)):raise ValueError()
+        if stage=="raw":
+            try:return json.dumps(normalize_raw(parse(text),json.loads(user)),ensure_ascii=False)
+            except (ValueError,KeyError,TypeError,AttributeError) as e:
+                reason=str(e)
+                if reason not in {"shape","finding_shape","finding_text","evidence_shape","quote_shape","unknown_ref","quote_mismatch"}:reason="shape"
+                raise Failure("invalid_output_"+reason) from None
         if stage=="synthesis":
             parts=json.loads(user)["parts"]
             valid={r for p in parts for r in p["refs"]}
@@ -232,7 +262,9 @@ async def certify(t):
         p=await probe(t,"plan",PLAN,json.dumps({"question":"วิเคราะห์ต้นฉบับของรายการที่ซ่อนทั้งหมด","history":[],"has_data":True,"scope":"selected_file","has_view":True},ensure_ascii=False),900,diagnostic=True)
         if parse(p)!={"calls":[{"kind":"raw_analysis","scope":"file","topic":"all","hiddenOnly":True}]}:raise Failure("source_tool_wrong")
         p=await probe(t,"plan",PLAN,json.dumps({"question":"แถวที่ถูกซ่อนคิดเป็นกี่เปอร์เซ็นต์ของแถวทั้งหมดในไฟล์นี้","history":[],"has_data":True,"scope":"selected_file","has_view":True},ensure_ascii=False),900,diagnostic=True)
-        if parse(p)!={"calls":[{"kind":"calculate","scope":"all","numerator":"hidden","denominator":"rows"}]}:raise Failure("calculate_tool_wrong")
+        if parse(p)!={"calls":[{"kind":"calculate","scope":"all","numerator":"hidden","denominator":"rows"}]}:
+            p=await probe(t,"plan",PLAN+"\nFor a percentage always use calculate, never two count calls.",json.dumps({"question":"แถวที่ถูกซ่อนคิดเป็นกี่เปอร์เซ็นต์ของแถวทั้งหมดในไฟล์นี้","history":[],"has_data":True,"scope":"selected_file","has_view":True},ensure_ascii=False),900,diagnostic=True)
+            if parse(p)!={"calls":[{"kind":"calculate","scope":"all","numerator":"hidden","denominator":"rows"}]}:raise Failure("calculate_tool_wrong")
         p=await probe(t,"plan",PLAN,json.dumps({"question":"เปรียบเทียบข้อความต้นฉบับกับข้อมูลในตารางทั้งไฟล์","history":[],"has_data":True,"scope":"selected_file","has_view":True},ensure_ascii=False),900,diagnostic=True)
         if parse(p)!={"calls":[{"kind":"compare","scope":"file","topic":"all","hiddenOnly":False}]}:raise Failure("compare_tool_wrong")
         raw={"question":"ตรวจพบใครมาแทนหรือข้อมูลไม่ครบ แยกสองประเด็น","threads":[{"ref":"E1","comments":[{"text":"ทีม 7 วันนี้มาแทนสมาชิกที่ลาป่วย"}]},{"ref":"E2","comments":[{"text":"ทีม 9 ยังไม่ได้ระบุรหัสนักศึกษา"}]}]}
@@ -275,6 +307,7 @@ async def generate(payload:Generate,request:Request):
     eligible=[t for t in targets() if t.id in certified and t.id not in payload.exclude and t.provider=="gemini"]
     if not eligible:return JSONResponse({"detail":"ยังไม่มีโมเดลที่ผ่านการทดสอบและได้รับอนุญาตสำหรับงานนี้"},503)
     tried=[]
+    failures=[]
     try:
         await asyncio.wait_for(gate.acquire(),timeout=3)
     except asyncio.TimeoutError:
@@ -284,15 +317,26 @@ async def generate(payload:Generate,request:Request):
             if cooldown.get(t.id,0)>time.monotonic():continue
             tried.append(t.id)
             try:
-                text=await asyncio.wait_for(invoke(t,payload.stage,system,user,payload.max_tokens),timeout=15)
+                try:
+                    text=await asyncio.wait_for(invoke(t,payload.stage,system,user,payload.max_tokens),timeout=15)
+                except Failure as first:
+                    if payload.stage!="raw" or not first.reason.startswith("raw_invalid_output"):raise
+                    log.info("WU_RUNTIME_REPAIR %s %s",t.id,first.reason)
+                    correction="\nผลก่อนหน้าไม่ผ่านการตรวจสอบ: "+first.reason+". ส่ง JSON ที่ตรง schema เท่านั้น อ้าง ref ของ thread หรือ comment ที่มีจริง คัดลอกข้อความสั้นๆ ต่อเนื่อง 2-350 ตัวอักษรจาก comments.text เท่านั้น ไม่คัดจาก rows ไม่ใส่จุดไข่ปลา หากไม่มีหลักฐานให้ findings=[] พร้อมข้อจำกัด."
+                    text=await asyncio.wait_for(invoke(t,payload.stage,system+correction,user,payload.max_tokens),timeout=12)
                 return JSONResponse({"text":text,"model":t.id,"attempted":tried})
             except asyncio.TimeoutError:
                 cooldown[t.id]=time.monotonic()+15
+                failures.append("timeout")
                 log.info("WU_RUNTIME_FAILURE %s %s timeout",t.id,payload.stage)
             except Failure as e:
                 if e.retry:cooldown[t.id]=time.monotonic()+e.retry
+                failures.append(e.reason)
                 log.info("WU_RUNTIME_FAILURE %s %s %s",t.id,payload.stage,e.reason)
     finally:
         gate.release()
-    return JSONResponse({"detail":"AI ที่ผ่านการทดสอบยังตอบงานนี้ไม่ได้หรือโควตาเต็ม กรุณาลองใหม่ภายหลัง","attempted":tried},503)
+    detail="AI ที่ผ่านการทดสอบยังไม่พร้อม กรุณาวิเคราะห์ต่อภายหลัง"
+    if any(x.startswith("raw_invalid_output") for x in failures):detail="ผลวิเคราะห์ไม่ผ่านการตรวจหลักฐานต้นฉบับ แม้ลองแก้ไขแล้ว กรุณาวิเคราะห์ต่อ"
+    elif any(x in {"quota","local_rpm","local_rpd"} for x in failures):detail="ถึงขีดจำกัดการเรียก API ของโมเดล กรุณาวิเคราะห์ต่อภายหลัง"
+    return JSONResponse({"detail":detail,"attempted":tried,"reasons":failures},503)
 

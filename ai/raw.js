@@ -9,7 +9,7 @@ const words = {
  score:['คะแนน','แต้ม','ขอเพิ่ม','ได้เพิ่ม','เปลี่ยนประเภท'],
  all:[]
 };
-const MAX_THREADS=8, MAX_CHARS=16000, MAX_BATCHES=64;
+const MAX_THREADS=8, MAX_CHARS=8500, MAX_BATCHES=64;
 const profiles=[
  {comments:25,rows:35,chars:1500},
  {comments:25,rows:35,chars:500},
@@ -20,8 +20,24 @@ const profiles=[
 ];
 const normalize=x=>String(x??'').trim();
 const values=x=>x&&typeof x==='object'?Object.values(x).filter(v=>v&&typeof v==='object'&&!Array.isArray(v)):[];
+// Evidence recommendation is deliberately separate from permission to send.
+function evidenceIntent(message){
+ const q=String(message||'').trim();
+ if(/(?:ไม่ต้อง|อย่า|ห้าม)(?:อ่าน|วิเคราะห์|ส่ง|ดู)|ไม่อ่านต้นฉบับ|ไม่ส่งข้อมูล/.test(q))return null;
+ if(/ซ่อน/.test(q)&&/(?:ทำไม|สาเหตุ|เหตุผล|เพราะอะไร|เกิดจากอะไร|ต้นฉบับ|ข้อมูลดิบ)/.test(q)&&!/(?:ยกเลิกซ่อน|ไม่ถูกซ่อน|เปรียบเทียบ|ลบ|แก้ไข)/.test(q))
+  return {topic:'all',scope:'file',hiddenOnly:true};
+ // Content-quality audits require original text, not only counts.
+ const review=/(?:วิเคราะห์|ตรวจสอบ|ประเมิน|ตรวจทาน|หาข้อผิดพลาด|จุดที่ควรปรับปรุง|ควรปรับปรุง|มีอะไรผิดปกติ)/.test(q);
+ const dataset=/(?:ใบงาน|ข้อมูล|รายชื่อ|คอมเมนต์|ข้อความ|สายสนทนา|รายการ)/.test(q);
+ const content=/(?:ปรับปรุง|ข้อผิดพลาด|ผิดปกติ|ความถูกต้อง|ความสอดคล้อง|ความหมาย|คุณภาพ|สาเหตุ|เหตุผล|ทำไม|เพราะอะไร|ปัญหา|ข้อบกพร่อง|เนื้อหา)/.test(q);
+ if(review&&dataset&&content&&!/(?:เว็บไซต์|หน้าเว็บ|ระบบ AI|โมเดล|โค้ด|จำนวนอย่างเดียว|สรุปเท่านั้น|เฉพาะสถิติ|ไม่ต้องอ่าน|ไม่ต้องใช้ต้นฉบับ)/.test(q))
+  return {topic:'all',scope:'file'};
+ return null;
+}
 function intent(m){
  if(/^(ไม่ต้อง|อย่า|ห้าม)/.test(m))return null;
+ const evidence=evidenceIntent(m);
+ if(evidence)return evidence;
  if(/(?:ใครมาแทนใคร|ใครทำแทนใคร|ใครส่งแทนใคร|วิเคราะห์.*(?:มาแทน|ทำแทน|ส่งแทน))/.test(m))return {topic:'substitution',scope:'file'};
  if(/(?:วิเคราะห์|ตรวจ|เทียบ|อ่าน|ดู).*(?:ต้นฉบับ|ข้อมูลดิบ|ข้อความจริง|คอมเมนต์จริง|สายสนทนาจริง)/.test(m)){
   const topic=/แทน/.test(m)?'substitution':/ตกหล่น|ชื่อหาย/.test(m)?'missing':/แก้|ชื่อผิด|รหัสผิด/.test(m)?'correction':/คะแนน|แต้ม/.test(m)?'score':'all';
@@ -95,6 +111,7 @@ function collect(c,request,message){
    let hits=terms.filter(word=>text.includes(word)).length;
    const mapped=new Set(rowByThread.get(thread)||[]);
    for(const cm of comments)for(const row of rowById.get(normalize(cm.id))||[])mapped.add(row);
+   if(request.hiddenOnly===true&&![...mapped].some(row=>row.isFaded))continue;
    const rawIds=new Set(text.match(/(?<!\d)\d{8}(?!\d)/g)||[]);
    const rowIds=new Set([...mapped].map(row=>normalize(row['รหัสนักศึกษา'])));
    const unmatched=[...rawIds].filter(id=>!rowIds.has(id));
@@ -213,6 +230,6 @@ function payloadForApproval(prepared,batchIndex,allowIdentifiers=false){
  }
  return payload;
 }
-window.WUAIRaw={intent,collect,payloadForApproval};
+window.WUAIRaw={evidenceIntent,intent,collect,payloadForApproval};
 
 })();

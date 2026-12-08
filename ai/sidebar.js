@@ -17,7 +17,7 @@ panel.innerHTML=`
   </h2>
   <button type="button" id="wu-ai-back" class="shrink-0 flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/50 rounded-xl px-2.5 py-2 transition-colors"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7"/></svg>เมนูหลัก</button>
  </div>
- <div id="wu-ai-status" class="text-xs text-slate-500 dark:text-slate-400 mt-2 font-medium" role="status">กำลังตรวจสอบ Backend...</div>
+ <div id="wu-ai-status" class="text-xs text-slate-500 dark:text-slate-400 mt-2 font-medium" role="status">AI ทำงานบนอุปกรณ์ของคุณ · เปิด AI เพื่อเตรียมโมเดล</div>
  <div class="wu-ai-context relative mt-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-white/5 overflow-hidden">
   <div class="absolute inset-0 bg-gradient-to-br from-transparent to-indigo-500/5 pointer-events-none"></div>
   <div class="relative flex items-start gap-2.5">
@@ -49,98 +49,35 @@ const input=byId('wu-ai-input'), log=byId('wu-ai-chat'), handle=byId('wu-ai-resi
 const chats=new Map();
 const pending=new Map();
 const status=byId("wu-ai-status");
-const providerControl=document.createElement('label');
-providerControl.className='mt-2 flex items-start gap-2 text-xs text-slate-500 dark:text-slate-400';
-providerControl.hidden=true;
-providerControl.style.display='none';
-const providerConsent=document.createElement('input');
-providerConsent.type='checkbox';
-providerConsent.className='mt-0.5';
-providerConsent.setAttribute('aria-label','อนุญาตผู้ให้บริการ AI สำรองสำหรับแชตทั่วไป');
-const providerLabel=document.createElement('span');
-providerControl.append(providerConsent,providerLabel);
-status.after(providerControl);
-const deviceControl=document.createElement('label');
-deviceControl.className='mt-2 flex flex-col gap-1 text-xs text-slate-500 dark:text-slate-400';
-const deviceLabel=document.createElement('span');deviceLabel.textContent='ช่องทาง AI';
-const deviceMode=document.createElement('select');
-deviceMode.className='rounded-md border border-slate-300 bg-transparent p-1 text-xs dark:border-slate-600';
-deviceMode.setAttribute('aria-label','เลือกช่องทาง AI');
-for(const [value,label] of [['cloud','Cloud เท่านั้น'],['auto','Cloud + AI บนอุปกรณ์ (สำรอง)'],['device','AI บนอุปกรณ์เท่านั้น']]){
- const option=document.createElement('option');option.value=value;option.textContent=label;deviceMode.appendChild(option)
-}
-const deviceHint=document.createElement('span');
-deviceHint.textContent='โหมดบนอุปกรณ์รองรับเฉพาะค้นหาและนับข้อมูลเบื้องต้น ต้องใช้ WebGPU และดาวน์โหลดโมเดลครั้งแรกเมื่อเริ่มใช้';
-deviceControl.append(deviceLabel,deviceMode,deviceHint);
-providerControl.after(deviceControl);
-let edgeMode=false,edgeAvailable=false,fullBackend=false,renderProviders=[];
-const fullControl=document.createElement('label');fullControl.className='mt-2 flex items-start gap-2 text-xs text-slate-500 dark:text-slate-400';fullControl.style.display='none';
-const fullConsent=document.createElement('input');fullConsent.type='checkbox';fullConsent.className='mt-0.5';
-const fullLabel=document.createElement('span');fullLabel.textContent='อนุญาตส่งงานที่โหมดเบื้องต้นทำไม่ได้ไป Agent เต็มบน Render (อาจต้องรอเซิร์ฟเวอร์ตื่น ข้อมูลสรุปและแชตอาจถูกส่งไป Gemini)';
-fullControl.append(fullConsent,fullLabel);deviceControl.after(fullControl);
-
-
-const providerNames={gemini:'Gemini',groq:'Groq',openrouter:'OpenRouter',cloudflare:'Cloudflare Workers AI',device:'WebLLM บนอุปกรณ์'};
-let externalProviders=[];
-function updateProviderControl(providers){
- const next=(Array.isArray(providers)?providers:[]).filter(p=>p!=='gemini'&&Object.hasOwn(providerNames,p));
- if(next.join(',')!==externalProviders.join(','))providerConsent.checked=false;
- externalProviders=next;
- providerControl.hidden=!next.length;
- providerControl.style.display=next.length?'flex':'none';
- providerLabel.textContent='อนุญาตสลับไป '+next.map(p=>providerNames[p]).join(', ')+' สำหรับแชตทั่วไป (อาจส่งคำถาม ประวัติ และข้อมูลสรุปที่ไม่มีรายชื่อไปยังบริการเหล่านี้ ไม่รวมต้นฉบับ)';
-}
-
-const localHost=["localhost","127.0.0.1"].includes(location.hostname);
-// When the website is served by the deployed FastAPI app, the API shares
-// its HTTPS origin. GitHub Pages still shows the existing offline status.
-const api=localHost?(location.port==="8081"?"": "http://"+location.hostname+":8081")
-  :(location.protocol==="https:"?location.origin:null);
-let backendMode=null;
-let backendCheck=null;
-// Start checking as soon as a visitor opens the site; this makes no Gemini
-// request and requires no chat interaction. Render Free still needs cold-start
-// time after an idle suspension. Coalesce concurrent checks into one request.
+// Inference and tools run only in this browser.
+const modelName='WU AI · Cloud API';
+const readyLabel=()=>modelName+' · พร้อมใช้งาน';
+let modelLoad=null,modelGeneration=0;
+const controls=document.createElement('div');controls.className='flex flex-wrap gap-2 mt-2 text-xs';
+const release=document.createElement('button');release.type='button';release.textContent='ตัดการเชื่อมต่อ AI';release.className='wu-ai-raw-button';
+const cancel=document.createElement('button');cancel.type='button';cancel.textContent='หยุดงาน AI';cancel.className='wu-ai-raw-button';cancel.hidden=true;
+const retry=document.createElement('button');retry.type='button';retry.textContent='ตรวจสอบ API อีกครั้ง';retry.className='wu-ai-raw-button';retry.hidden=true;controls.append(cancel,retry);status.after(controls);
+const privacyNotice=document.createElement("p");privacyNotice.className="text-xs text-slate-500 mt-1";privacyNotice.textContent="คำถามส่งไปประมวลผลผ่าน Gemini API โปรดไม่พิมพ์ชื่อจริง รหัสนักศึกษา เบอร์โทร หรือข้อมูลส่วนบุคคล ต้นฉบับจะส่งเมื่อยืนยันเท่านั้น";controls.after(privacyNotice);
+function modelProgress(percent,stage){status.textContent='WU AI'+(Number.isFinite(percent)?' · '+percent.toFixed(1)+'%':'')+(stage?' · '+String(stage).slice(0,220):' · กำลังเตรียมโมเดล');}
 function checkBackend(){
- if(api===null){
-  status.textContent="AI ยังไม่เปิดใช้งานบนเว็บไซต์นี้";
-  return Promise.resolve();
- }
- if(backendCheck)return backendCheck;
- status.textContent=localHost?"กำลังตรวจสอบ Backend...":"กำลังเริ่มระบบ AI (เซิร์ฟเวอร์ฟรีอาจใช้เวลาสักครู่)...";
- backendCheck=(async()=>{
-  try{
-   const r=await fetch(api+"/api/health",{
-    cache:"no-store",
-    // Render Free may need much longer than the old 3-second timeout.
-    signal:AbortSignal.timeout(localHost?3000:95000)
-   });
-   if(!r.ok)throw Error("HTTP "+r.status);
-   const d=await r.json();
-   if(!d?.ok)throw Error("Unhealthy backend");
-   backendMode=d.mode;
-   edgeMode=d.edge===true;
-   edgeAvailable=edgeMode&&d.edge_available===true;
-   fullBackend=edgeMode&&d.full_backend===true;
-   renderProviders=fullBackend&&Array.isArray(d.render_providers)?d.render_providers.filter(p=>['groq','openrouter','cloudflare'].includes(p)):[];
-   fullControl.style.display=fullBackend?'flex':'none';if(!fullBackend)fullConsent.checked=false;
-   updateProviderControl(d.providers);
-   status.textContent=d.mode==="agent"
-    ?"เชื่อมต่อ Backend แล้ว · "+(Array.isArray(d.providers)?d.providers.map(p=>providerNames[p]||p).join(', '):'Gemini')+" (ยังไม่ได้ยืนยันโควตา)"
-    :"โหมดตรวจข้อมูลพื้นฐาน · ยังไม่มี API Key";
-  }catch(_){
-   backendMode=null;
-   status.textContent=localHost
-    ?"ยังไม่เชื่อมต่อ Backend (พอร์ต 8081)"
-    :"ไม่สามารถเริ่ม AI Server ได้ในตอนนี้ · เปิดแชตเพื่อลองเชื่อมต่อใหม่";
-  }finally{
-   backendCheck=null;
-  }
- })();
- return backendCheck;
+ retry.hidden=true;
+ if(window.WUAIDevice?.ready()){status.textContent=readyLabel();return Promise.resolve(true);}
+ if(modelLoad)return modelLoad;
+ const generation=modelGeneration;
+ status.textContent='กำลังตรวจสอบ API...';
+ modelLoad=(async()=>{
+  try{await window.WUAIDevice.prepare(modelProgress);if(generation!==modelGeneration)return false;status.textContent=readyLabel();return true;}
+  catch(e){if(generation===modelGeneration){retry.hidden=false;status.textContent='API ไม่พร้อม: '+String(e?.message||e||'ไม่ทราบสาเหตุ').slice(0,400)+(/QuotaExceeded|NS_ERROR_DOM_QUOTA|disk full/i.test(String(e?.message||e))?' · ตรวจพื้นที่ว่างและโควตาแคชของเบราว์เซอร์':'');}return false;}
+  finally{if(generation===modelGeneration)modelLoad=null;}
+ })();return modelLoad;
 }
-// Run once at site load, even if the visitor never opens WU AI.
-checkBackend();
+function stopModel(){
+ modelGeneration++;for(const job of pending.values())job.abort();
+ window.WUAIDevice?.stop();modelLoad=null;status.textContent='ยกเลิกการเชื่อมต่อ AI แล้ว';
+}
+release.addEventListener('click',stopModel);
+retry.addEventListener('click',()=>{if(!pending.size)checkBackend()});
+cancel.addEventListener('click',()=>{for(const job of pending.values())job.abort();});
 const launchLabel=byId('wu-ai-launch-label');
 let seen=false;
 try{seen=localStorage.getItem('wu-ai-intro-seen')==='1'}catch(_){}
@@ -204,7 +141,8 @@ function applyView(action,expected){
  if(action.kind==='observations'){
   const result=window.WUAIData?.openObservations(action.filter);
   if(!result)return 'ยังไม่พบผลตรวจจากหน้าเว็บ กรุณาโหลดไฟล์ใหม่';
-  return result.opened?'เปิดข้อสังเกตเพิ่มเติมแล้ว — ตรวจชื่อและข้อความต้นฉบับในรายการด้านขวา':'ไม่พบรายการที่ต้องเปิด หรือแผงหลักฐานยังไม่พร้อม';
+  if(result.count===0)return 'ไม่พบข้อสังเกตประเภทนี้ในใบงานปัจจุบัน';
+  return result.opened?'เปิดหลักฐานข้อสังเกต '+result.count+' รายการแล้ว — ตรวจชื่อและข้อความต้นฉบับด้านขวา (ยังไม่ใช่ข้อยืนยัน)':'พบข้อสังเกต '+result.count+' รายการ แต่ยังเปิดแผงหลักฐานไม่ได้';
  }
  const categories={hidden:'faded',duplicate:'duplicate',incomplete:'ai_incomplete',sequence_duplicate:'ai_sequence_duplicate',all:null};
  const labels={hidden:'แถวที่ถูกซ่อน',duplicate:'แถวที่ส่งซ้ำ',incomplete:'แถวข้อมูลไม่ครบ',sequence_duplicate:'แถวที่มีเลขลำดับซ้ำ',all:'ข้อมูลทั้งหมด'};
@@ -231,6 +169,9 @@ function applyView(action,expected){
    if(!actual)return 'ส่งคำค้นแล้ว แต่ยังยืนยันผลจากตารางไม่ได้';
    return actual.rows?'พบ '+actual.rows+' แถว · รหัสนักศึกษาที่ถูกต้องไม่ซ้ำ '+actual.valid_ids+' คน (แสดงในตารางแล้ว)':'ไม่พบรายการที่ตรงกับคำค้น';
   }
+  if(action.kind==='filter'&&action.filter==='hidden'){
+   byId('tableHeader')?.scrollIntoView?.({block:'start',behavior:'smooth'});
+  }
   return 'แสดง'+label+'ในตารางด้านขวาแล้ว'+(actual?' — '+actual.rows+' แถว':'');
  }catch(_){
   activeCategoryFilters=previousFilters;byId('searchInput').value=previousQuery;
@@ -246,13 +187,14 @@ function queueRaw(history,action,message,expected){
  if(!s.selected_threads)return {role:'assistant',text:s.candidate_threads?'พบ '+s.candidate_threads+' สายที่เข้าข่าย แต่ยังจัดชุดหลักฐานไม่ได้ กรุณาลดขอบเขตการวิเคราะห์':'ไม่พบต้นฉบับที่ตรงเงื่อนไขจาก '+s.scanned_threads+' สายสนทนา (คำสำคัญอาจตรวจไม่ครบ)'};
  const notices=[];
  if(s.truncated_threads)notices.push(s.truncated_threads+' สายมีข้อความหรือแถวที่ถูกตัดตามข้อจำกัด');
- if(s.skipped_threads)notices.push(s.skipped_threads+' สายไม่สามารถส่งได้');
+ if(s.skipped_threads)notices.push(s.skipped_threads+' สายเกินขอบเขตที่จัดชุดได้');
  return {
   role:'assistant',
-  text:'ตรวจพบ '+s.candidate_threads+' สายสนทนาที่เข้าข่าย จาก '+s.scanned_threads+' สายที่ค้นหา\n'+
-       'เตรียมส่ง '+s.selected_threads+' สาย แบ่งวิเคราะห์เป็น '+result.batches.length+' ชุด'+
+  text:'คำถามนี้ต้องตรวจข้อความต้นฉบับและแถวที่เกี่ยวข้องก่อนสรุปสาเหตุ\n'+
+       'ตรวจพบ '+s.candidate_threads+' สายสนทนาที่เข้าข่าย จาก '+s.scanned_threads+' สายที่ค้นหา\n'+
+       'เตรียมอ่าน '+s.selected_threads+' สาย แบ่งวิเคราะห์เป็น '+result.batches.length+' ชุด'+
        (notices.length?'\nข้อจำกัด: '+notices.join(' · '):'')+
-       '\nยังไม่มีการส่งข้อมูล กรุณาเลือกระหว่างปกปิดข้อมูลระบุตัวตน หรืออนุญาตให้ส่งข้อมูลจริงสำหรับคำขอนี้',
+       '\nหากยืนยัน ระบบจะส่งข้อความต้นฉบับที่ปกปิดรหัสและชื่อที่ตรวจพบไปยัง Gemini เพื่อวิเคราะห์ การปกปิดอัตโนมัติอาจไม่ครบถ้วน โปรดตรวจตัวอย่างก่อนส่งและอย่าดำเนินการหากยังมีข้อมูลส่วนบุคคลหรือไม่มีสิทธิ์ส่งให้ผู้ให้บริการ AI',
   rawPreview:result,rawResults:[],rawApproved:false,rawFailed:false,rawAllowIdentifiers:false,rawRoom:context().room,expected,privateSearch:true
  };
 }
@@ -301,13 +243,7 @@ async function synthesizeRawBatches(msg,controller){
   processed_threads:results.reduce((n,item)=>n+item.count,0),
   skipped_threads:source.summary.skipped_threads,
   truncated_threads:source.summary.truncated_threads,batches};
- const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(40000)]);
- const response=await fetch(api+'/api/raw-synthesis',{
-  method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify(body),signal
- });
- if(!response.ok)throw Error('ไม่สามารถรวบรวมผลวิเคราะห์จากแต่ละชุดได้ (HTTP '+response.status+')');
- const output=await response.json();
+ const output=await window.WUAIAgent.synthesize(body,{signal:controller.signal,progress:modelProgress});
  if(output.mode==='agent'&&typeof output.answer==='string'&&Array.isArray(output.refs)){
   const valid=new Set(batches.flatMap(batch=>batch.mode==='agent'?batch.refs.map(ref=>'B'+batch.index+':'+ref):[]));
   if(!output.refs.length||!output.refs.every(ref=>valid.has(ref)))throw Error('ข้อสรุปไม่มีหลักฐานอ้างอิงที่ตรวจสอบได้');
@@ -320,10 +256,11 @@ async function synthesizeRawBatches(msg,controller){
  }
 }
 async function approveRaw(msg,allowIdentifiers=false){
+ if(allowIdentifiers)throw Error("ไม่อนุญาตให้ส่งรหัสหรือชื่อจริงไปยัง API");
  const requestKey=key,history=chats.get(key);
  if(!history?.includes(msg)||!msg.rawPreview||pending.has(key))return;
  if(viewState()!==msg.expected){msg.rawState='มุมมองเปลี่ยนแล้ว กรุณาสั่งใหม่';msg.rawFailed=true;draw();return}
- if(deviceMode.value==='device'||api===null||(edgeMode&&!fullBackend)){msg.rawState='โหมดนี้ยังไม่รองรับการวิเคราะห์ต้นฉบับ กรุณาเลือก Cloud ที่มี Agent แบบเต็ม';msg.rawFailed=true;draw();return}
+ if(pending.size){msg.rawState='AI กำลังทำงานอื่นอยู่';draw();return}
  const prepared=msg.rawPreview;
  if(msg.rawApproved && msg.rawAllowIdentifiers!==!!allowIdentifiers)return; // Resume cannot change permission.
  msg.rawAllowIdentifiers=!!allowIdentifiers;
@@ -332,56 +269,48 @@ async function approveRaw(msg,allowIdentifiers=false){
  pending.set(requestKey,controller);
  refresh();draw();
  try{
-  let modelUnavailable=msg.rawResults.some(result=>result.mode==='local');
+  // A transient failure in one batch must not disable AI for later batches.
   for(let i=msg.rawResults.length;i<prepared.batches.length;i++){
    if(viewState()!==msg.expected)throw Error('มุมมองข้อมูลเปลี่ยนระหว่างวิเคราะห์ จึงหยุดเพื่อป้องกันการใช้ข้อมูลคนละชุด');
    msg.rawState='กำลังวิเคราะห์ชุด '+(i+1)+'/'+prepared.batches.length+'…';
    if(opened&&key===requestKey)draw();
    const batch=prepared.batches[i];
    const outbound=window.WUAIRaw.payloadForApproval(prepared,i,msg.rawAllowIdentifiers);
-   const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(48000)]);
-   const r=await fetch(api+'/api/raw-analysis',{
-    method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({...outbound,approved:true,local_only:modelUnavailable}),signal
-   });
-   if(!r.ok){
-    const err=await r.json().catch(()=>({}));
-    throw Error(typeof err.detail==='string'?err.detail:r.status===422?'โครงสร้างหลักฐานไม่ตรงกับ Backend (HTTP 422)':'การวิเคราะห์ชุด '+(i+1)+' ไม่สำเร็จ (HTTP '+r.status+')');
-   }
-   const data=await r.json();
-   if(!data||typeof data.answer!=='string'||!data.answer.trim())throw Error('Gemini ไม่ส่งผลวิเคราะห์กลับมา');
+   const data=await window.WUAIAgent.analyzeRaw(outbound,{signal:controller.signal,progress:modelProgress});
+   if(!data||data.mode!=='agent'||typeof data.answer!=='string'||!data.answer.trim())throw Error('AI ผ่าน API ยังวิเคราะห์ชุดนี้ไม่สำเร็จ');
    if(chats.get(requestKey)!==history)return;
    const answer=msg.rawAllowIdentifiers?data.answer:data.answer.replace(/(?<!\d)\d{7,16}(?!\d)/g,'[รหัสปกปิด]');
    msg.rawResults.push({count:batch.payload.threads.length,answer,refs:Array.isArray(data.refs)?data.refs:[],mode:data.mode==='local'?'local':'agent'});
-   if(data.mode==='local')modelUnavailable=true;
+
   }
   if(chats.get(requestKey)!==history)return;
-  publishRawResult(msg,history,true); // Show finished batch results immediately.
+  publishRawResult(msg,history,msg.rawResults.length===1); // Synthesis still pending for multiple batches.
   if(opened&&key===requestKey)draw();
-  if(msg.rawResults.filter(item=>item.mode==='agent').length>=2){
+  const hasFindings=msg.rawResults.some(item=>item.mode==='agent'&&item.refs.length);
+  if(msg.rawResults.length>=2&&!hasFindings)publishRawResult(msg,history,true);
+  if(msg.rawResults.filter(item=>item.mode==='agent').length>=2&&hasFindings){
    msg.rawState='กำลังสรุปประเด็นร่วมจากผลวิเคราะห์หลายชุด…';
    if(opened&&key===requestKey)draw();
-   try{await synthesizeRawBatches(msg,controller)}
+   try{msg.rawSynthesisFailure=null;await synthesizeRawBatches(msg,controller)}
    catch(error){
     msg.rawSynthesisFailure=error?.name==='TimeoutError'
      ?'สรุปรวมเกินเวลาที่กำหนด แสดงผลรายชุดแทน'
-     :'สรุปรวมไม่ได้ แสดงผลรายชุดแทน';
+     :'สรุปรวมไม่ได้ · กดวิเคราะห์ต่อเพื่อลองสรุปรวมอีกครั้ง';
    }
    if(chats.get(requestKey)!==history)return;
-   publishRawResult(msg,history,true);
+   publishRawResult(msg,history,!!msg.rawSynthesis);
   }
-  msg.rawPreview=null; // Discard approved raw payload after successful completion.
-  msg.rawState=null;
+  if(msg.rawResults.length>=2&&hasFindings&&!msg.rawSynthesis){msg.rawFailed=true;msg.rawState='วิเคราะห์รายชุดแล้ว แต่ยังสรุปรวมไม่สำเร็จ · กดวิเคราะห์ต่อ';}
+  else{msg.rawPreview=null;msg.rawState=null;}
  }catch(err){
   if(chats.get(requestKey)!==history)return;
-  if(controller.signal.aborted)return;
   msg.rawFailed=true;
-  const reason=err.name==='TimeoutError'||err.name==='AbortError'?'ชุดปัจจุบันใช้เวลานานเกินกำหนด':String(err.message||'วิเคราะห์ไม่สำเร็จ');
+  const reason=err.name==='AbortError'?'ยกเลิกแล้ว · กดวิเคราะห์ต่อได้':err.name==='TimeoutError'?'ชุดปัจจุบันใช้เวลานานเกินกำหนด':String(err.message||'วิเคราะห์ไม่สำเร็จ');
   msg.rawState='สำเร็จ '+msg.rawResults.length+'/'+prepared.batches.length+' ชุด · '+reason;
   publishRawResult(msg,history,false);
  }finally{
   if(pending.get(requestKey)===controller)pending.delete(requestKey);
-  if(opened&&key===requestKey){refresh();draw()}
+  if(opened&&key===requestKey){refresh();draw();if(window.WUAIDevice?.ready())status.textContent=readyLabel()}
  }
 }
 function rawButton(label,fn){
@@ -396,13 +325,13 @@ function renderRawReport(bubble,msg){
  title.textContent='สรุปการตรวจข้อมูลต้นฉบับ';
  const status=document.createElement('span');
  status.className='wu-ai-report-status';
- status.textContent=report.complete?'ตรวจเสร็จตามชุดที่เลือก':'ตรวจยังไม่ครบ';
+ status.textContent=!report.complete?'AI วิเคราะห์ยังไม่ครบ / รอสรุปรวม':report.local?(report.ai?'AI วิเคราะห์บางส่วน':'ตรวจโครงสร้างเท่านั้น'):(report.truncated||report.skipped?'AI วิเคราะห์ข้อมูลบางส่วน':'AI วิเคราะห์ครบทุกชุดที่เลือก');
  header.append(title,status);bubble.appendChild(header);
 
  const intro=document.createElement('p');
  intro.className='wu-ai-report-intro';
  intro.textContent=report.local
-  ?'มีบางชุดที่ Gemini ไม่สามารถวิเคราะห์ได้ จึงใช้การตรวจความเชื่อมโยงของข้อมูลแทน'
+  ?'มีบางชุดที่ AI ผ่าน API ไม่สามารถวิเคราะห์ได้ จึงใช้การตรวจความเชื่อมโยงของข้อมูลแทน'
   :'ตรวจข้อมูลที่เลือกแล้ว โดยแยกผลแต่ละชุดไว้ด้านล่าง';
  bubble.appendChild(intro);
 
@@ -416,8 +345,8 @@ function renderRawReport(bubble,msg){
  };
  addStat(report.processed+'/'+report.candidate,'สายที่เข้าข่ายและตรวจแล้ว');
  addStat(report.items.length+'/'+report.batches,'ชุดที่ประมวลผล');
- addStat(report.ai,'ชุดที่ใช้ Gemini');
- addStat(report.local,'ชุดที่ระบบตรวจแทน');
+ addStat(report.ai+'/'+report.batches,'ชุดที่ AI วิเคราะห์สำเร็จ');
+ addStat(report.local,'ชุดตรวจโครงสร้างเท่านั้น');
  bubble.appendChild(stats);
 
  const threads=report.items.flatMap(item=>item.threads);
@@ -442,7 +371,7 @@ function renderRawReport(bubble,msg){
   const section=document.createElement('section');
   section.className='wu-ai-report-synthesis';
   const heading=document.createElement('strong');
-  heading.textContent='สรุปประเด็นร่วมจาก Gemini';
+  heading.textContent='สรุปประเด็นร่วมจาก AI ผ่าน API';
   section.appendChild(heading);
   const answer=document.createElement('div');
   answer.className='wu-ai-report-answer';
@@ -481,7 +410,7 @@ function renderRawReport(bubble,msg){
  }).slice(0,3);
  if(highlights.length){
   const section=document.createElement('div');section.className='wu-ai-report-highlights';
-  const heading=document.createElement('strong');heading.textContent='ประเด็นจาก Gemini (ยังต้องตรวจหลักฐาน)';
+  const heading=document.createElement('strong');heading.textContent='ประเด็นจาก AI ผ่าน API (ยังต้องตรวจหลักฐาน)';
   section.appendChild(heading);
   for(const item of highlights){
    const note=document.createElement('p');note.textContent='ชุด '+item.index+' · '+item.text;
@@ -498,7 +427,7 @@ function renderRawReport(bubble,msg){
   const section=document.createElement('details');
   section.className='wu-ai-report-batch';
   const summary=document.createElement('summary');
-  summary.textContent='ชุด '+(i+1)+' · '+item.count+' สาย · '+(item.mode==='agent'?'วิเคราะห์ด้วย Gemini':'ตรวจในเครื่อง');
+  summary.textContent='ชุด '+(i+1)+' · '+item.count+' สาย · '+(item.mode==='agent'?'วิเคราะห์ด้วย AI ผ่าน API':'ตรวจในเครื่อง');
   section.appendChild(summary);
   const body=document.createElement('div');body.className='wu-ai-report-batch-body';
   if(item.mode==='agent'){
@@ -506,7 +435,7 @@ function renderRawReport(bubble,msg){
    formatAnswer(answer,item.answer);
    body.appendChild(answer);
   }else{
-   const reason=String(item.answer).split('\n').find(line=>line.startsWith('สาเหตุที่ไม่ได้ใช้ Gemini:'));
+   const reason=String(item.answer).split('\n').find(line=>line.startsWith('สาเหตุที่ไม่ได้ใช้ AI ผ่าน API:'));
    if(reason){const info=document.createElement('p');info.className='wu-ai-report-subnote';info.textContent=reason;body.appendChild(info)}
    for(const thread of item.threads){
     const line=document.createElement('div');line.className='wu-ai-report-thread';
@@ -531,7 +460,7 @@ function renderRawReport(bubble,msg){
  const footer=document.createElement('p');footer.className='wu-ai-report-footer';
  footer.textContent=report.identified
   ?'การวิเคราะห์นี้ได้รับอนุญาตให้ส่งข้อมูลระบุตัวตนจริงแล้ว'
-  :'การวิเคราะห์นี้ใช้ข้อมูลที่ปกปิดรหัสและชื่อที่ตรวจพบ';
+  :'การวิเคราะห์ผ่าน API ใช้ข้อมูลที่ปกปิดรหัสและชื่อที่ตรวจพบ';
  bubble.appendChild(footer);
 }
 function renderRawExtras(bubble,msg){
@@ -540,10 +469,10 @@ function renderRawExtras(bubble,msg){
   const details=document.createElement('details');
   details.className='wu-ai-raw-preview';
   const summary=document.createElement('summary');
-  summary.textContent='ตรวจข้อมูลที่จะส่ง ('+preview.batches.length+' ชุด)';
+  summary.textContent='ตรวจข้อมูลที่จะวิเคราะห์ ('+preview.batches.length+' ชุด)';
   details.appendChild(summary);
   const note=document.createElement('p');
-  note.textContent='โหมดปกปิดจะเปลี่ยนรหัสและชื่อที่ระบบตรวจพบเป็นชื่อแทน แต่ข้อความอิสระอาจยังมีข้อมูลส่วนบุคคล กรุณาตรวจตัวอย่างก่อนอนุญาต';
+  note.textContent='โหมดปกปิดจะเปลี่ยนรหัสและชื่อที่ระบบตรวจพบเป็นชื่อแทน แต่ข้อความอิสระอาจยังมีข้อมูลส่วนบุคคล ข้อมูลไม่ถูกส่งไปยังบริการ AI ภายนอก';
   details.appendChild(note);
   preview.batches.forEach((batch,i)=>{
    const item=document.createElement('details');
@@ -565,10 +494,15 @@ function renderRawExtras(bubble,msg){
    if(msg.rawApproved){
     controls.append(rawButton('วิเคราะห์ต่อ',()=>approveRaw(msg,msg.rawAllowIdentifiers)));
    }else{
-    controls.append(rawButton('วิเคราะห์แบบปกปิดรหัส',()=>approveRaw(msg,false)));
-    controls.append(rawButton('อนุญาตส่งรหัส/ชื่อจริงครั้งนี้',()=>approveRaw(msg,true)));
+    const outboundPreview=document.createElement('details');
+    const previewHeading=document.createElement('summary');previewHeading.textContent='ตรวจข้อความที่จะส่งไป API (ปกปิดแล้ว)';outboundPreview.appendChild(previewHeading);
+    const previewText=document.createElement('pre');previewText.style.whiteSpace='pre-wrap';previewText.style.maxHeight='260px';previewText.style.overflow='auto';
+    outboundPreview.addEventListener('toggle',()=>{if(outboundPreview.open&&!previewText.textContent){previewText.textContent=preview.batches.map((_,i)=>JSON.stringify(window.WUAIRaw.payloadForApproval(preview,i,false),null,2)).join('\n\n')}});
+    outboundPreview.appendChild(previewText);bubble.appendChild(outboundPreview);
+    controls.append(rawButton('ยืนยันส่งข้อมูลที่ปกปิดแล้วไป Gemini',()=>approveRaw(msg,false)));
+
    }
-   controls.append(rawButton('ยกเลิก',()=>{msg.rawPreview=null;msg.rawState='ยกเลิกการส่งข้อมูลแล้ว';draw()}));
+   controls.append(rawButton('ยกเลิก',()=>{msg.rawPreview=null;msg.rawState='ยกเลิกการวิเคราะห์แล้ว';draw()}));
    bubble.appendChild(controls);
   }
  }
@@ -612,7 +546,7 @@ function refresh(){
   if(!chats.has(key))chats.set(key,window.WUAIHistory?.load(key)||welcome());
   input.value='';draw();
  }
- const send=byId('wu-ai-form').querySelector('button[type=submit]');send.disabled=pending.has(key);send.setAttribute('aria-busy',String(pending.has(key)));
+ const send=byId('wu-ai-form').querySelector('button[type=submit]');send.disabled=pending.size>0;send.setAttribute('aria-busy',String(pending.size>0));cancel.hidden=pending.size===0;
 }
 function setOpen(value){
  if(opened===value)return;
@@ -623,21 +557,37 @@ function setOpen(value){
  trigger.setAttribute('aria-label',opened?'ปิด AI Assistant':'เปิด AI Assistant ในแถบด้านซ้าย');
  trigger.title=opened?'กลับไปที่เมนูหลัก':'เปิด AI Assistant ในแถบด้านซ้าย';
  if(launchLabel)launchLabel.textContent=opened?'ปิด AI':'ถาม AI ได้เลย';
- if(opened){markSeen();size();refresh();checkBackend();timer=setInterval(refresh,500)}else{clearInterval(timer);timer=null}
+ if(opened){markSeen();size();refresh();if(!window.WUAIDevice?.ready()&&!modelLoad&&!pending.size){status.textContent='พร้อมใช้เครื่องมือตรวจข้อมูล · AI ประมวลผลผ่าน API';retry.hidden=false;retry.textContent='ตรวจสอบ API';}timer=setInterval(refresh,500)}else{clearInterval(timer);timer=null}
 }
 trigger.addEventListener('click',()=>setOpen(!opened));
 byId('wu-ai-back').addEventListener('click',()=>setOpen(false));
 byId('wu-ai-feedback').addEventListener('click',()=>{if(typeof openFeedbackModal==='function')openFeedbackModal()});
 byId('wu-ai-new').addEventListener('click',()=>{
- refresh();pending.get(key)?.abort();pending.delete(key);
+ refresh();pending.get(key)?.abort();
  window.WUAIHistory?.clear(key);
  chats.set(key,welcome());input.value='';draw();refresh();
 });
-panel.querySelectorAll('[data-prompt]').forEach(btn=>btn.addEventListener('click',()=>{input.value=btn.dataset.prompt;input.focus()}));
+const quickTools=[
+ {kind:'summary',scope:'all'},
+ {kind:'count',scope:'all',metric:'duplicates'},
+ {kind:'audit'}
+];
+panel.querySelectorAll('[data-prompt]').forEach((btn,i)=>btn.addEventListener('click',()=>{
+ refresh();if(pending.size||btn.disabled)return;
+ const c=context(),snapshot=window.WUAIData?.snapshot(c);
+ if(!snapshot)return;
+ const tool=quickTools[i];if(!tool)return;
+ const result=tool.kind==='audit'?window.WUAILite.auditNumbers(snapshot):window.WUAILite.execute(tool,snapshot);
+ const history=chats.get(key);
+ history.push({role:'user',text:btn.dataset.prompt,privateSearch:!!c.room});
+ history.push({role:'assistant',text:'ผลตรวจจากเครื่องมือโดยตรง (ไม่ใช้ LLM)\n'+result.answer,privateSearch:!!c.room});
+ draw();refresh();
+}));
 byId('wu-ai-form').addEventListener('submit',async e=>{
  e.preventDefault();const message=input.value.trim();if(!message)return;
- const previous=key;refresh();if(previous!==key||pending.has(key))return;
- // Context-specific questions must not use Gemini without actual room data.
+ if(/(?<!\d)\d{7,16}(?!\d)|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(message)){const h=chats.get(key);h?.push({role:'assistant',text:'เพื่อความเป็นส่วนตัว กรุณาค้นหารหัสหรือข้อมูลส่วนบุคคลจากช่องค้นหาในตารางโดยตรง ไม่ส่งให้ AI'});draw();return;}
+ const previous=key;refresh();if(previous!==key||pending.size)return;
+ // Context-specific questions must not use AI ผ่าน API without actual room data.
  const current=context();
  if((!current.room||(!current.combined&&!current.file))&&needsRoomContext(message)){
   const history=chats.get(key);
@@ -647,105 +597,33 @@ byId('wu-ai-form').addEventListener('submit',async e=>{
     :'ยังไม่ได้เลือกไฟล์ข้อมูลครับ กรุณาเลือกไฟล์ในห้องนี้ก่อน แล้วลองถามอีกครั้ง'});
   input.value='';draw();return;
  }
- const rawIntent=window.WUAIRaw?.intent(message);
- if(rawIntent){
-  const history=chats.get(key);
-  history.push({role:'user',text:message,privateSearch:true});
-  input.value='';
-  history.push(deviceMode.value==='device'?{role:'assistant',text:'AI บนอุปกรณ์รุ่นนี้ยังไม่รองรับการวิเคราะห์ต้นฉบับ กรุณาเปลี่ยนเป็น Cloud ที่มี Agent แบบเต็ม',privateSearch:true}:queueRaw(history,rawIntent,message,viewState()));
-  draw();return;
- }
- const localQuery=window.WUSearch?.localIntent(message);
- if(localQuery){
-  const history=chats.get(key), expected=viewState();
-  history.push({role:'user',text:message,privateSearch:true});
-  input.value='';
-  const result=applyView({kind:'search',query:localQuery,filter:'all'},expected);
-  history.push({role:'assistant',text:result||'ไม่สามารถค้นหาได้'});
-  draw();return;
- }
- if(api!==null&&backendMode===null&&deviceMode.value==='cloud'){await checkBackend();refresh();if(previous!==key||pending.has(key))return;}
  const requestKey=key, history=chats.get(key), c=context(), expectedView=viewState();
  const snapshot=window.WUAIData?.snapshot(c)??null;
- const prior=history.slice(1).filter(m=>!m.transient&&!m.failed).map(m=>({role:m.role,content:m.privateSearch?'[มีการค้นหาหรือวิเคราะห์ข้อมูลส่วนบุคคลในเบราว์เซอร์ รายละเอียดไม่ส่งซ้ำ]':[m.text,m.viewResult].filter(Boolean).join('\n').trim().slice(0,4000)})).filter(m=>m.content).slice(-8);
- history.push({role:'user',text:message,privateSearch:deviceMode.value==='device'});input.value='';draw();
- const selectedMode=deviceMode.value;
- const allowDevice=selectedMode!=='cloud';
- const cloudReady=api!==null&&backendMode!==null;
- const useDevice=selectedMode==='device'||(!cloudReady&&allowDevice)||(edgeMode&&allowDevice&&(!providerConsent.checked||!edgeAvailable||backendMode!=='agent')&&!(fullBackend&&fullConsent.checked));
- if(!cloudReady&&!useDevice){history.push({role:'assistant',text:'Cloud AI ยังไม่พร้อม · สามารถเลือก AI บนอุปกรณ์เป็นทางสำรองได้'});draw();return}
+ const prior=history.slice(1).filter(m=>!m.transient&&!m.failed&&!m.rawPreview&&!m.rawReport).map(m=>({role:m.role,content:[m.text,m.viewResult].filter(Boolean).join('\n').trim().slice(0,4000)})).filter(m=>m.content).slice(-8);
+ history.push({role:'user',text:message,privateSearch:!!c.room});input.value='';draw();
  const controller=new AbortController();pending.set(requestKey,controller);refresh();
- const waiting={role:'assistant',text:'กำลังตรวจสอบข้อมูล...',transient:true};history.push(waiting);draw();
- const timeout=setTimeout(()=>controller.abort(),allowDevice?300000:edgeMode&&fullBackend&&fullConsent.checked?160000:50000);
- let usedDevice=false;
- async function runDevice(){
-  usedDevice=true;
-  for(let i=history.length-1;i>=0;i--)if(history[i].role==='user'){history[i].privateSearch=true;break}
-  waiting.text='กำลังเตรียม WebLLM บนอุปกรณ์...';if(opened&&key===requestKey)draw();
-  const plan=await window.WUAIDevice.plan(message,(percent)=>{waiting.text='กำลังโหลดโมเดลบนอุปกรณ์ '+percent+'%';if(opened&&key===requestKey)draw()},controller.signal);
-  if(viewState()!==expectedView)throw Error('มุมมองเปลี่ยนแล้ว กรุณาสั่งใหม่');
-  const result=window.WUAILite.execute(plan,window.WUAIData?.snapshot(c)??null);
-  return {...result,mode:'agent',provider_used:'device',model_used:'Qwen2.5-1.5B',fallback_model:selectedMode==='auto'};
- }
- async function runCloud(){
-  const fullAllowed=edgeMode&&fullBackend&&fullConsent.checked;
-  const standardPayload={message,snapshot,history:prior,...(providerConsent.checked&&(edgeMode?renderProviders.length:externalProviders.length)?{allow_provider_fallback:true}:{})};
-  async function request(path,payload,ms){
-   const signal=typeof AbortSignal.any==='function'?AbortSignal.any([controller.signal,AbortSignal.timeout(ms)]):controller.signal;
-   const r=await fetch(api+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal});
-   if(!r.ok){const error=await r.json().catch(()=>({}));const err=Error(typeof error.detail==='string'?error.detail:r.status===422?'รูปแบบข้อมูลไม่ตรงกับ Backend กรุณารีโหลดหน้าเว็บ':'HTTP '+r.status);err.status=r.status;throw err}
-   return await r.json();
-  }
-  async function full(){
-   waiting.text='กำลังเรียก Agent แบบเต็ม (Render อาจต้องตื่นจาก Cold Start)...';if(opened&&key===requestKey)draw();
-   return await request('/api/chat',standardPayload,125000);
-  }
-  if(!edgeMode)return await request('/api/chat',standardPayload,45000);
-  if(!providerConsent.checked||!edgeAvailable){
-   if(fullAllowed)return await full();
-   throw Error('กรุณาอนุญาต Cloudflare AI หรือ Agent แบบเต็ม หรือเลือก AI บนอุปกรณ์');
-  }
-  let data;
-  try{data=await request('/api/edge-plan',{message,approved:true},25000)}
-  catch(err){
-   if(fullAllowed&&!controller.signal.aborted&&([429,500,502,503,504].includes(err.status)||err instanceof TypeError||err.name==='TimeoutError'))return await full();
-   throw err;
-  }
-  if(viewState()!==expectedView)throw Error('มุมมองเปลี่ยนแล้ว กรุณาสั่งใหม่');
-  const result=window.WUAILite.execute(data.plan,window.WUAIData?.snapshot(c)??null);
-  if(result.defer&&fullAllowed)return await full();
-  return {...result,mode:'agent',provider_used:'cloudflare',model_used:data.model_used};
- }
+ const waiting={role:'assistant',text:'กำลังเลือกเครื่องมือจากคำถาม...',transient:true};history.push(waiting);draw();
+ let lastPaint=0;
  try{
-  let data;
-  if(useDevice)data=await runDevice();
-  else {
-   try{data=await runCloud()}
-   catch(err){
-    if(!allowDevice||controller.signal.aborted||!([429,500,502,503,504].includes(err.status)||err instanceof TypeError||err.name==='TimeoutError'))throw err;
-    data=await runDevice();
-   }
-  }
+  const data=await window.WUAIAgent.run(message,snapshot,prior,{signal:controller.signal,progress:modelProgress,onToken:text=>{waiting.text=text;if(opened&&key===requestKey&&Date.now()-lastPaint>150){lastPaint=Date.now();draw()}}});
   if(chats.get(requestKey)!==history)return;
   history.splice(history.indexOf(waiting),1);
-  const source=data.needs_context?'':data.fallback?'Gemini ตอบไม่สำเร็จ · ผลตรวจจากระบบโดยตรง\n':data.mode==='local'?'ตรวจด้วยกฎของระบบ (ไม่ใช่ AI)\n':'';
-  const modelInfo=data.mode==='agent'&&typeof data.model_used==='string'
-   ?(providerNames[data.provider_used]||'Gemini')+' · '+data.model_used+(data.fallback_model?' (สำรอง)':'')+'\n':'';
+  const modelInfo=(data.model_used||'WU AI')+'\n';
+  if(controller.signal.aborted)throw new DOMException('ยกเลิก','AbortError');
+  if(viewState()!==expectedView)throw Error('มุมมองเปลี่ยนระหว่างประมวลผล กรุณาสั่งใหม่');
   if(data.action?.kind==='raw_analysis'){
    history.push(opened&&key===requestKey?queueRaw(history,data.action,message,expectedView):{role:'assistant',text:'ยังไม่ได้เตรียมต้นฉบับ เพราะไม่ได้เปิดแชตเดิมอยู่'});
-   backendMode=data.mode;return;
+   return;
   }
   const viewResult=data.action?(opened&&key===requestKey?applyView(data.action,expectedView):'ยังไม่ได้ปรับตาราง เพราะไม่ได้เปิดแชตเดิมอยู่'):null;
-  history.push({role:'assistant',text:modelInfo+source+(data.answer||viewResult||'ไม่ได้รับข้อความตอบกลับ'),viewResult:data.answer?viewResult:null,privateSearch:usedDevice});
-  if(!usedDevice)backendMode=data.mode;
+  history.push({role:'assistant',text:modelInfo+(data.answer||viewResult||'ไม่ได้รับข้อความตอบกลับ'),viewResult:data.answer?viewResult:null,privateSearch:!!c.room});
  }catch(err){
   if(chats.get(requestKey)!==history)return;
   const i=history.indexOf(waiting);if(i>=0)history.splice(i,1);
-  history.push({role:'assistant',failed:true,text:err.name==='AbortError'?'ระบบตอบกลับช้าเกินกำหนด กรุณาลองใหม่':err instanceof TypeError?'เชื่อมต่อ Backend ไม่ได้ กรุณาตรวจสอบพอร์ต 8081':String(err.message||'ไม่สามารถรับคำตอบได้')});
+  history.push({role:'assistant',failed:true,text:err.name==='AbortError'?'ยกเลิกการประมวลผลแล้ว':err instanceof TypeError?'เกิดข้อผิดพลาดระหว่างประมวลผลในเบราว์เซอร์':String(err?.message||err||'ไม่สามารถรับคำตอบได้').slice(0,400)});
  }finally{
-  clearTimeout(timeout);
   if(pending.get(requestKey)===controller)pending.delete(requestKey);
-  if(opened&&key===requestKey){refresh();draw();checkBackend()}
+  if(opened&&key===requestKey){refresh();draw();if(window.WUAIDevice?.ready()){status.textContent=readyLabel();retry.hidden=true;}}
  }
 });
 window.addEventListener('pagehide',()=>{

@@ -64,3 +64,24 @@ class RuntimeTests(unittest.TestCase):
         for tool in ({"kind":"calculate","scope":"all","numerator":"hidden","denominator":"rows"},{"kind":"compare","scope":"file","topic":"all","hiddenOnly":False}):
             self.assertTrue(runtime.plan_ok({"calls":[tool]}))
         self.assertFalse(runtime.plan_ok({"calls":[{"kind":"calculate","scope":"all","numerator":"active_students","denominator":"rows"}]}))
+
+    def test_raw_accepts_comment_ref_and_restores_whitespace(self):
+        payload={"threads":[{"ref":"E1","comments":[{"ref":"E1C1","text":"ทีม 7\n  มาแทนสมาชิก"},{"ref":"E1C2","text":"อีกข้อความ"}]}]}
+        report={"findings":[{"title":"มาแทน","detail":"พบการมาแทน","evidence":[{"ref":"E1C1","quote":"ทีม 7 มาแทนสมาชิก"}]}],"limitations":[]}
+        result=json.loads(runtime.validate("raw",json.dumps(report),json.dumps(payload)))
+        self.assertEqual(result["findings"][0]["evidence"][0],{"ref":"E1","quote":"ทีม 7\n  มาแทนสมาชิก"})
+        report["findings"][0]["evidence"][0]["ref"]="E1C2"
+        with self.assertRaisesRegex(runtime.Failure,"quote_mismatch"):runtime.validate("raw",json.dumps(report),json.dumps(payload))
+    def test_empty_findings_are_a_valid_no_finding_result(self):
+        result=json.loads(runtime.validate("raw",'{"findings":[],"limitations":[]}','{"threads":[]}'))
+        self.assertTrue(result["limitations"])
+    def test_raw_repair_preserves_source_and_does_not_fabricate(self):
+        t=runtime.Target("gemini","gemini-3.5-flash-lite","fake")
+        body='{"allow_identifiers":false,"threads":[]}'
+        payload=runtime.Generate(messages=[{"role":"system","content":"sys"},{"role":"user","content":body}],stage="raw")
+        runtime.cooldown.clear()
+        with patch.object(runtime,"auth",return_value=True),patch.object(runtime,"targets",return_value=[t]),patch.object(runtime,"certified",{t.id}),patch.object(runtime,"invoke",AsyncMock(side_effect=[runtime.Failure("raw_invalid_output_quote_mismatch"),'{"findings":[],"limitations":["no evidence"]}'])) as call:
+            response=asyncio.run(runtime.generate(payload,None))
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(call.await_count,2)
+            self.assertEqual(call.await_args.args[3],body)
