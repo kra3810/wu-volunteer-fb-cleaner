@@ -373,9 +373,11 @@ async def generate(payload:Generate,request:Request):
                 try:
                     text=await asyncio.wait_for(invoke(t,payload.stage,system,user,payload.max_tokens),timeout=15)
                 except Failure as first:
-                    if payload.stage!="raw" or not first.reason.startswith("raw_invalid_output"):raise
+                    if not ((payload.stage=="raw" and first.reason.startswith("raw_invalid_output")) or (payload.stage in {"plan","review"} and first.reason==payload.stage+"_invalid_output")):raise
                     log.info("WU_RUNTIME_REPAIR %s %s",t.id,first.reason)
                     correction="\nผลก่อนหน้าไม่ผ่านการตรวจสอบ: "+first.reason+". ส่ง JSON ที่ตรง schema เท่านั้น อ้าง ref ของ thread หรือ comment ที่มีจริง คัดลอกข้อความสั้นๆ ต่อเนื่อง 2-350 ตัวอักษรจาก comments.text เท่านั้น ไม่คัดจาก rows ไม่ใส่จุดไข่ปลา หากไม่มีหลักฐานให้ findings=[] พร้อมข้อจำกัด."
+                    if payload.stage in {"plan","review"}:
+                        correction='\nPrevious response failed validation. Return exactly the required JSON object. For search use {"kind":"search","query":"ทีม65 คะแนน0","filter":"all"}; for opening one numeric team use number with field=team and integer value. No extra keys. For review use existing tool evidence and do not repeat executed tools.'
                     text=await asyncio.wait_for(invoke(t,payload.stage,system+correction,user,payload.max_tokens),timeout=12)
                 return JSONResponse({"text":text,"model":t.id,"attempted":tried})
             except asyncio.TimeoutError:
