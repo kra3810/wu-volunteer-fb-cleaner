@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, ConfigDict
 router=APIRouter()
 log=logging.getLogger("uvicorn.error")
 certified=set()
+certification_state={}
 cooldown={}
 gate=asyncio.Lock()
 # Local guard; provider quotas are shared across all clients of the project.
@@ -290,12 +291,47 @@ async def certify(t):
     except Failure as e:result="FAIL "+e.reason
     except Exception:result="FAIL unexpected"
     log.info("WU_RUNTIME_CERT %s %s %.2fs",t.id,result,time.monotonic()-start)
+    return result
+
+def certification_delay(attempt,reason):
+    # Do not hammer a provider when unavailable or daily quota is exhausted.
+    floor=3600 if reason=="local_rpd" else 1800 if reason in {"http_400","http_401","http_403","http_404"} else 120
+    return max(floor,min(1800,120*2**min(max(attempt-1,0),4)))
+
+async def certification_round():
+    for t in targets():
+        if t.provider!="gemini" or t.id in certified:continue
+        state=certification_state.setdefault(t.id,{"attempts":0,"next_at":0,"state":"pending","reason":None})
+        if state["next_at"]>time.monotonic():continue
+        state.update(state="checking",attempts=state["attempts"]+1)
+        result=await certify(t)
+        if t.id in certified:
+            state.update(state="ready",reason=None,next_at=0)
+        else:
+            reason=result.removeprefix("FAIL ") if isinstance(result,str) else "unexpected"
+            delay=certification_delay(state["attempts"],reason)
+            state.update(state="retry_wait",reason=reason,next_at=time.monotonic()+delay)
+            log.info("WU_RUNTIME_RECOVERY %s retry_in=%ss reason=%s",t.id,delay,reason)
+    log.info("WU_RUNTIME_READY %s",json.dumps(sorted(certified)))
+
 async def startup():
     if os.getenv("WU_AI_RUNTIME_ENABLED")!="1":return
-    if os.getenv("WU_AI_CERTIFY")=="1":
-        for t in targets():
-            if t.id not in certified and t.provider=="gemini":await certify(t)
-    log.info("WU_RUNTIME_READY %s",json.dumps(sorted(certified)))
+    if os.getenv("WU_AI_CERTIFY")!="1":return
+    # Lifespan owns this single task and cancels it at shutdown.
+    while True:
+        await certification_round()
+        pending=[t for t in targets() if t.provider=="gemini" and t.id not in certified]
+        if not pending:return
+        next_at=min(certification_state.get(t.id,{}).get("next_at",0) for t in pending)
+        await asyncio.sleep(max(1,next_at-time.monotonic()))
+
+def certification_status():
+    now=time.monotonic()
+    return {t.id:{"state":"ready" if t.id in certified else certification_state.get(t.id,{}).get("state","pending"),
+                  "reason":certification_state.get(t.id,{}).get("reason"),
+                  "retry_in_seconds":max(0,int(certification_state.get(t.id,{}).get("next_at",0)-now)),
+                  "cooldown_seconds":max(0,int(cooldown.get(t.id,0)-now))}
+            for t in targets() if t.provider=="gemini"}
 def identified_allowed():
     return os.getenv("WU_AI_PAID_PERSONAL_DATA_ALLOWED")=="1"
 def auth(request):
@@ -305,7 +341,7 @@ def auth(request):
 async def status(request:Request):
     if not auth(request):return JSONResponse({"detail":"Trusted gateway required"},403)
     models=[t.id for t in targets() if t.id in certified and t.provider=="gemini"]
-    return JSONResponse({"ready":bool(models),"models":models,"certified_candidates":sorted(certified),"identified_allowed":identified_allowed(),"quota_local":{t.id:quota_status(t) for t in targets() if t.provider=="gemini"}},200 if models else 503)
+    return JSONResponse({"ready":bool(models),"models":models,"certified_candidates":sorted(certified),"certification":certification_status(),"identified_allowed":identified_allowed(),"quota_local":{t.id:quota_status(t) for t in targets() if t.provider=="gemini"}},200 if models else 503)
 @router.post("/api/runtime-generate")
 async def generate(payload:Generate,request:Request):
     if not auth(request):return JSONResponse({"detail":"Trusted gateway required"},403)

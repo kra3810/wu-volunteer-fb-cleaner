@@ -70,3 +70,15 @@ Use the short run (two questions per certified model, at most four gateway
 generation requests) first, then the full run. Save the JSON for review.
 The generated runner uses the same fixtures and actual agent source as the
 CLI, with a simulated table and DOM. It is not a live database acceptance test.
+
+
+## Resume and timing
+
+Choose both models or one model on the browser page. Import an earlier JSON
+report or resume the saved synthetic results in browser local storage.
+Only passing cases are reused; unavailable models and cancelled cases are
+skipped, not counted as failures. Imported results are marked as such.
+Older reports do not contain split timing; their gateway/wait metrics are
+unknown rather than inferred. New reports separate elapsed time, pacing wait
+and gateway round-trip time (not pure model computation).
+The gateway count is for the current run, not the sum of imported runs.

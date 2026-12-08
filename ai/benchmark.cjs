@@ -90,15 +90,19 @@ async function request(config,endpoint,body){
 function setup(c,options){
  const requests=[],responses=[...c.mock];let lastModel='mock';
  const ctx={window:{WUAIDevice:{lastModel:()=>lastModel,generate:async(messages,opts)=>{
-  const call={stage:opts.stage,body:JSON.parse(messages[1].content),model:null,elapsed_ms:0};
+  const call={stage:opts.stage,body:JSON.parse(messages[1].content),model:null,elapsed_ms:0,wait_ms:0,gateway_ms:0,sent:false};
   requests.push(call);const start=performance.now();
   try{
    if(!options.live){if(!responses.length)throw Error('unexpected call');call.model='mock';return responses.shift()}
    if(options.budget.used>=options.budget.limit)throw Error('Benchmark API request budget exhausted');
-   options.budget.used++;
-   const wait=Math.max(0,options.budget.next-Date.now());if(wait)await sleep(wait);
+   const wait=Math.max(0,options.budget.next-Date.now()),waitStart=performance.now();
+   try{if(wait)await sleep(wait)}finally{call.wait_ms=Math.round(performance.now()-waitStart)}
+   if(options.config?.signal?.aborted)throw Error('Cancelled');
+   options.budget.used++;call.sent=true;
    options.budget.next=Date.now()+options.interval;
-   const result=await request(options.config,'generate',{messages,stage:opts.stage,max_tokens:opts.maxTokens||900,exclude:options.exclude});
+   const gatewayStart=performance.now();let result;
+   try{result=await request(options.config,'generate',{messages,stage:opts.stage,max_tokens:opts.maxTokens||900,exclude:options.exclude})}
+   finally{call.gateway_ms=Math.round(performance.now()-gatewayStart)}
    call.model=result.model;lastModel=result.model;
    if(result.model!==options.model)throw Error('Unexpected model; isolated model benchmark invalid');
    return result.text;
@@ -121,7 +125,8 @@ async function execute(c,options){
   }
   c.check?.(result,{requests});
  }catch(e){error=String(e.message||e).slice(0,240)}
- return {id:c.id,category:c.category,pass:!error,error,elapsed_ms:Math.round(performance.now()-start),api_requests:requests.length,stages:requests.map(x=>({stage:x.stage,model:x.model,elapsed_ms:x.elapsed_ms}))};
+ const cancelled=!!options.config?.signal?.aborted;
+ return {id:c.id,category:c.category,pass:cancelled?null:!error,error:cancelled?'cancelled':error,elapsed_ms:Math.round(performance.now()-start),wait_ms:requests.reduce((n,x)=>n+x.wait_ms,0),gateway_ms:requests.reduce((n,x)=>n+x.gateway_ms,0),api_requests:options.live?requests.filter(x=>x.sent).length:requests.length,stages:requests.map(x=>({stage:x.stage,model:x.model,elapsed_ms:x.elapsed_ms,wait_ms:x.wait_ms,gateway_ms:x.gateway_ms,sent:x.sent}))};
 }
 async function main(){
  const args=process.argv.slice(2),live=args.includes('--live'),selected=args.find(x=>x.startsWith('--case='))?.split('=')[1],modelArg=args.find(x=>x.startsWith('--model='))?.split('=')[1];

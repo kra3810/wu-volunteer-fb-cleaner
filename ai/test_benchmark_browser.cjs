@@ -38,3 +38,38 @@ test('authentication failure stops the run rather than retrying credentials',asy
  const r=await h.run('full');
  assert.equal(count,1);assert.equal(r.gateway_requests,0);assert.equal(r.results.length,0);
 });
+
+test('old cancelled reports retain only passing cases and mark missing timing unknown',()=>{
+ const h=setup(()=>{throw Error('no network')});
+ const result=vm.runInContext("safeImport({mode:'live',suite:'full',synthetic_only:true,results:[{model:'gemini:gemini-3.1-flash-lite',items:[{id:'count',pass:true,elapsed_ms:1451},{id:'search',pass:false,error:'Cancelled'}]}]})",h.ctx);
+ assert.equal(result.results[0].items.length,1);
+ assert.equal(result.results[0].items[0].gateway_ms,null);
+});
+test('resume skips successful cases and records unavailable model without failure',async()=>{
+ const models=['gemini:gemini-3.5-flash-lite','gemini:gemini-3.1-flash-lite'];let requests=0;
+ const h=setup(async(url,opts)=>{
+  if(url.endsWith('status'))return {ok:true,status:200,json:async()=>({ready:true,models:[models[1]]})};
+  requests++;
+  const b=JSON.parse(opts.body);assert.deepEqual(b.exclude,[models[0]]);
+  return {ok:true,status:200,json:async()=>({model:models[1],text:JSON.stringify({calls:[{kind:'calculate',scope:'all',numerator:'hidden',denominator:'rows'}]})})};
+ });
+ vm.runInContext("lastResult={mode:'live',suite:'smoke',results:[{model:'gemini:gemini-3.1-flash-lite',items:[{id:'count',pass:true}]}]}",h.ctx);
+ const r=await h.run('resume');
+ assert.equal(requests,1);
+ assert.equal(r.results.find(x=>x.model===models[1]).passed,2);
+ assert.equal(r.results.find(x=>x.model===models[0]).skipped,2);
+ assert.equal(r.results.find(x=>x.model===models[0]).failed,0);
+});
+
+test('cancellation during API request is skipped, not failed',async()=>{
+ let calls=0;
+ const h=setup(async(url,opts)=>{
+  if(url.endsWith('status'))return {ok:true,status:200,json:async()=>({ready:true,models:['gemini:gemini-3.1-flash-lite']})};
+  calls++;vm.runInContext('controller.abort()',h.ctx);
+  throw Error('request aborted');
+ });
+ const r=await h.run('smoke');
+ assert.equal(calls,1);
+ assert.equal(r.results.reduce((n,x)=>n+x.failed,0),0);
+ assert.equal(r.cancelled,true);
+});
