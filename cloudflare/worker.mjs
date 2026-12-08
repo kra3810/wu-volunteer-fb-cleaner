@@ -1,7 +1,10 @@
+import { pinConfigured, sessionAuthorized, loginScreen, handleAccess } from "./access-ui.mjs";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 const jwksCache=new Map();
 function json(value,status=200){return Response.json(value,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}})}
-function accessConfigured(env){if(env.WU_EDGE_AUTH_MODE==="basic")return typeof env.WU_EDGE_ACCESS_PASSWORD==="string"&&env.WU_EDGE_ACCESS_PASSWORD.length>=24;return /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(env.CF_ACCESS_TEAM_DOMAIN||"")&&!!env.CF_ACCESS_AUDIENCE}
+// Keep the existing Basic gate until the new secret is configured.
+function authMode(env){return env.WU_EDGE_AUTH_MODE==="pin_pending"?(env.WU_EDGE_PIN===undefined?"basic":"pin"):env.WU_EDGE_AUTH_MODE}
+function accessConfigured(env){if(authMode(env)==="pin")return pinConfigured(env);if(authMode(env)==="basic")return typeof env.WU_EDGE_ACCESS_PASSWORD==="string"&&env.WU_EDGE_ACCESS_PASSWORD.length>=24;return /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(env.CF_ACCESS_TEAM_DOMAIN||"")&&!!env.CF_ACCESS_AUDIENCE}
 async function basicAuthorized(request,env){
  if(!accessConfigured(env))return false;
  const header=request.headers.get("Authorization")||"";
@@ -17,7 +20,8 @@ function challenge(){
  return new Response("WU AI: sign in required",{status:401,headers:{"WWW-Authenticate":'Basic realm="WU AI", charset="UTF-8"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 }
 async function authorized(request,env){
- if(env.WU_EDGE_AUTH_MODE==="basic")return basicAuthorized(request,env);
+ if(authMode(env)==="pin")return sessionAuthorized(request,env);
+ if(authMode(env)==="basic")return basicAuthorized(request,env);
  const token=request.headers.get("Cf-Access-Jwt-Assertion");
  if(!token||token.length>16000||!env.CF_ACCESS_AUDIENCE)return false;
  const issuer=env.CF_ACCESS_TEAM_DOMAIN;
@@ -77,11 +81,21 @@ export async function handle(request,env,verify=authorized,fetcher=(...args)=>fe
  const url=new URL(request.url);
  if((url.pathname==='/api'||url.pathname.startsWith('/api/'))&&!runtimePaths.has(url.pathname))return json({detail:"Legacy AI API disabled"},410);
  if(!accessConfigured(env))return new Response("WU Score: setup required",{status:503,headers:{"Cache-Control":"no-store"}});
- if(!await verify(request,env))return challenge();
+ if(authMode(env)==="pin"&&url.pathname.startsWith("/auth/"))return handleAccess(request,env,boundedBody);
+ if(!await verify(request,env)){
+  if(authMode(env)!=="pin")return challenge();
+  if(runtimePaths.has(url.pathname)){
+   // Retain the pre-existing strong Basic authentication for scripted API clients.
+   if(await basicAuthorized(request,env))return forwardRuntime(request,env,url,fetcher);
+   return json({detail:"กรุณาเข้าสู่ระบบใหม่",code:"AUTH_REQUIRED"},401);
+  }
+  const documentRequest=request.method==="GET"&&(url.pathname==="/"||url.pathname.endsWith(".html")||request.headers.get("Sec-Fetch-Dest")==="document"||request.headers.get("Accept")?.includes("text/html"));
+  return documentRequest?loginScreen(request):json({detail:"Authentication required"},401);
+ }
  if(runtimePaths.has(url.pathname))return forwardRuntime(request,env,url,fetcher);
  if(!['GET','HEAD'].includes(request.method))return new Response("Method not allowed",{status:405});
  if(url.pathname.startsWith("/model-assets/"))return json({detail:"Local AI retired"},410);
- const headers=new Headers(request.headers);headers.delete("Authorization");
+ const headers=new Headers(request.headers);headers.delete("Authorization");headers.delete("Cookie");
  const asset=await env.ASSETS.fetch(new Request(request,{headers}));
  const safe=new Headers(asset.headers);safe.set("Cache-Control","private, no-store");
  return new Response(asset.body,{status:asset.status,headers:safe});

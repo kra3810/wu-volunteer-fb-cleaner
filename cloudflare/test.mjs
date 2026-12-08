@@ -207,3 +207,69 @@ test('preserves structured unready status and nonempty failure reasons',async()=
  const out=await handle(req,config,async()=>true,async()=>Response.json({reasons:['cooldown'],retry_after_seconds:15,runtime_instance:'instance-a'},{status:503}));
  assert.equal(out.status,503);const body=await out.json();assert.deepEqual(body.reasons,['cooldown']);assert.equal(body.retry_after_seconds,15);
 });
+
+
+import {sessionAuthorized} from './access-ui.mjs';
+if(!globalThis.crypto)globalThis.crypto=webcrypto;
+const pinEnv={...env,WU_EDGE_AUTH_MODE:'pin',WU_EDGE_PIN:'87654321',WU_LOGIN_LIMITER:{limit:async()=>({success:true})}};
+const site='https://example.test';
+const loginRequest=(pin='87654321',remember=true,next='/benchmark.html',origin=site)=>new Request(site+'/auth/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded','CF-Connecting-IP':'192.0.2.1'},body:new URLSearchParams({pin,next,...(remember?{remember:'1'}:{})})});
+test('PIN screen is self-contained and never reveals secret or protected assets',async()=>{
+ const r=await handle(new Request(site+'/'),pinEnv),body=await r.text();
+ assert.equal(r.status,200);assert.match(body,/รหัสคอมคีย์คะแนน/);assert.match(body,/จดจำการเข้าสู่ระบบ/);assert.doesNotMatch(body,/87654321/);
+ assert.equal(r.headers.get('WWW-Authenticate'),null);
+ for(const path of ['/ai/device.js','/supabase/config.js','/api/runtime-status']){
+  const blocked=await handle(new Request(site+path),pinEnv);
+  assert.equal(blocked.status,401);
+ }
+});
+test('incorrect PIN is rejected and no session cookie is issued',async()=>{
+ const r=await handle(loginRequest('00000000'),pinEnv);
+ assert.equal(r.status,401);assert.equal(r.headers.get('Set-Cookie'),null);assert.match(await r.text(),/รหัสผ่านไม่ถูกต้อง/);
+});
+test('remembered login creates signed secure 30-day cookie usable across reload and benchmark',async()=>{
+ const r=await handle(loginRequest(),pinEnv);
+ assert.equal(r.status,303);assert.equal(r.headers.get('Location'),'/benchmark.html');
+ const set=r.headers.get('Set-Cookie');assert.match(set,/HttpOnly/);assert.match(set,/Secure/);assert.match(set,/Max-Age=2592000/);assert.match(set,/SameSite=Lax/);assert.doesNotMatch(set,/87654321/);
+ const Cookie=set.split(';')[0];
+ for(const path of ['/','/benchmark.html','/supabase/config.js']){
+  const loaded=await handle(new Request(site+path,{headers:{Cookie}}),pinEnv);
+  assert.equal(await loaded.text(),'asset');
+ }
+ const api=await handle(new Request(site+'/api/runtime-status',{headers:{Cookie}}),{...pinEnv,WU_AI_EDGE_SECRET:'s'.repeat(32)},undefined,async()=>Response.json({ok:true}));
+ assert.equal(api.status,200);
+ assert.equal(await sessionAuthorized(new Request(site,{headers:{Cookie}}),pinEnv,Date.now()+31*86400000),false);
+ assert.equal(await sessionAuthorized(new Request(site,{headers:{Cookie}}),{...pinEnv,WU_EDGE_PIN:'87654322'}),false);
+ const tampered=Cookie.slice(0,-1)+(Cookie.endsWith('a')?'b':'a');
+ assert.equal(await sessionAuthorized(new Request(site,{headers:{Cookie:tampered}}),pinEnv),false);
+});
+test('unremembered login uses browser session cookie and logout clears it',async()=>{
+ const r=await handle(loginRequest('87654321',false),pinEnv);
+ const cookie=r.headers.get('Set-Cookie');assert.ok(cookie);assert.doesNotMatch(cookie,/Max-Age/);
+ const out=await handle(new Request(site+'/auth/logout',{method:'POST',headers:{Origin:site,Cookie:cookie.split(';')[0]}}),pinEnv);
+ assert.equal(out.status,303);assert.match(out.headers.get('Set-Cookie'),/Max-Age=0/);
+});
+test('login blocks cross-origin, external redirect and rate limited requests',async()=>{
+ assert.equal((await handle(loginRequest('87654321',true,'/','https://evil.test'),pinEnv)).status,403);
+ assert.equal((await handle(loginRequest('87654321',true,'//evil.test/'),pinEnv)).headers.get('Location'),'/');
+ assert.equal((await handle(loginRequest(),{...pinEnv,WU_LOGIN_LIMITER:{limit:async()=>({success:false})}})).status,429);
+ assert.equal((await handle(loginRequest(),{...pinEnv,WU_LOGIN_LIMITER:{limit:async()=>{throw Error('offline')}}})).status,503);
+ assert.equal((await handle(new Request(site+'/'),{...pinEnv,WU_EDGE_PIN:undefined})).status,503);
+});
+test('legacy strong Basic credentials still work only on runtime API, not browser documents',async()=>{
+ const Authorization='Basic '+btoa('wu-ai:'+env.WU_EDGE_ACCESS_PASSWORD);
+ const req=new Request(site+'/api/runtime-status',{headers:{Authorization}});
+ const r=await handle(req,{...pinEnv,WU_AI_EDGE_SECRET:'s'.repeat(32)},undefined,async()=>Response.json({ok:true}));
+ assert.equal(r.status,200);
+ const doc=await handle(new Request(site+'/',{headers:{Authorization}}),pinEnv);
+ assert.match(await doc.text(),/รหัสคอมคีย์คะแนน/);
+});
+
+test('migration retains Basic gate until PIN is configured, rejects malformed PIN secret',async()=>{
+ const pending={...env,WU_EDGE_AUTH_MODE:'pin_pending',WU_LOGIN_LIMITER:pinEnv.WU_LOGIN_LIMITER};
+ const old=await handle(new Request(site+'/'),pending);
+ assert.equal(old.status,401);assert.match(old.headers.get('WWW-Authenticate'),/Basic/);
+ const active=await handle(new Request(site+'/'),{...pending,WU_EDGE_PIN:'87654321'});
+ assert.equal(active.status,200);assert.match(await active.text(),/รหัสคอมคีย์คะแนน/);
+ assert.equal((await handle(new Request(site+'/'),{...pending,WU_EDGE_PIN:''})).status,503);
+});

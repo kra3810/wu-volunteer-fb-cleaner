@@ -13,9 +13,9 @@
   "vars": {
     "CF_ACCESS_TEAM_DOMAIN": "",
     "CF_ACCESS_AUDIENCE": "",
-    "WU_EDGE_AUTH_MODE": "basic"
+    "WU_EDGE_AUTH_MODE": "pin_pending"
   },
-  "observability": {
+  "ratelimits": [{"name":"WU_LOGIN_LIMITER","namespace_id":"381012","simple":{"limit":10,"period":60}}],\n  "observability": {
     "enabled": false
   }
 }

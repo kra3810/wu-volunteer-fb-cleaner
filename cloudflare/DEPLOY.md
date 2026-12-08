@@ -41,3 +41,15 @@ Run `npm test` inside cloudflare, `node --test ai/test*.cjs` from the repository
 `python -m unittest ai_backend.test_edge_auth ai_backend.test_gateway ai_backend.test_model_failover ai_backend.test_cloud ai_backend.test_regression ai_backend.test_synthesis`.
 Browser integration is tested using simulated responses; actual Access identity, Workers AI, Render hosting and WebGPU model inference need real-environment acceptance tests. The default deployment settings keep AI calls disabled until setup. Do not publish credentials or student records.
 
+
+### Access PIN screen
+The Worker uses pin_pending mode. Until the WU_EDGE_PIN secret is set, the
+existing strong Basic authentication remains required. Add the eight-digit
+WU_EDGE_PIN as a Cloudflare Worker Secret, never as a public variable or in
+source code; the login screen then activates. Existing WU_EDGE_ACCESS_PASSWORD
+is retained as signing material and for scripted runtime API clients.
+Remembered login lasts 30 days using a signed HttpOnly Secure cookie; unchecked
+login uses a session cookie with a 12-hour maximum lifetime. Changing the PIN
+invalidates sessions. Visit /auth/logout to remove a remembered session.
+The login limiter is 10 attempts per minute per IP per Cloudflare location.
+A shared PIN does not establish individual identities.
