@@ -58,3 +58,15 @@ latency and presentation. A mock pass alone is not a Stable release.
 Initial baseline: 15/15 mock cases passed, 0 actual gateway requests.
 Live benchmark blocked because authenticated gateway credentials were not
 configured in the execution environment.
+
+
+## Authenticated browser runner
+
+Build from `cloudflare` with `npm run build`. The isolated
+`/benchmark.html` page is served behind the existing Worker authentication.
+It uses the browser's same-origin session, contains no passwords or API keys,
+does not load WU Score or Supabase, and makes no requests until a user starts a run.
+Use the short run (two questions per certified model, at most four gateway
+generation requests) first, then the full run. Save the JSON for review.
+The generated runner uses the same fixtures and actual agent source as the
+CLI, with a simulated table and DOM. It is not a live database acceptance test.

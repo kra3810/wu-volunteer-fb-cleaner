@@ -74,14 +74,15 @@ function authConfig(){
  const u=new URL(url);
  if(u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw Error('Use an HTTPS origin only');
  const headers={};
- if(process.env.WU_BENCH_EDGE_SECRET)headers['X-WU-Edge-Secret']=process.env.WU_BENCH_EDGE_SECRET;
- else if(process.env.WU_BENCH_BASIC_USER&&process.env.WU_BENCH_BASIC_PASSWORD)headers.Authorization='Basic '+Buffer.from(process.env.WU_BENCH_BASIC_USER+':'+process.env.WU_BENCH_BASIC_PASSWORD).toString('base64');
+ if(!['https://wu-score-edge.kra3810.workers.dev','https://wu-volunteer-ai-oregon.onrender.com'].includes(u.origin))throw Error('Unrecognized benchmark origin');
+ if(process.env.WU_BENCH_EDGE_SECRET&&u.hostname==='wu-volunteer-ai-oregon.onrender.com')headers['X-WU-Edge-Secret']=process.env.WU_BENCH_EDGE_SECRET;
+ else if(u.hostname==='wu-score-edge.kra3810.workers.dev'&&process.env.WU_BENCH_BASIC_USER&&process.env.WU_BENCH_BASIC_PASSWORD)headers.Authorization='Basic '+Buffer.from(process.env.WU_BENCH_BASIC_USER+':'+process.env.WU_BENCH_BASIC_PASSWORD).toString('base64');
  else throw Error('No benchmark authorization configured. Do not put secrets in arguments or source files.');
  return {url:u.origin,headers};
 }
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function request(config,endpoint,body){
- const r=await fetch(config.url+'/api/runtime-'+endpoint,{method:body?'POST':'GET',headers:{...config.headers,...(body?{'Content-Type':'application/json'}:{})},body:body?json(body):undefined,redirect:'error',signal:AbortSignal.timeout(55000)});
+ const r=await fetch(config.url+'/api/runtime-'+endpoint,{method:body?'POST':'GET',headers:{...config.headers,...(body?{'Content-Type':'application/json','Origin':config.url}:{})},body:body?json(body):undefined,redirect:'error',signal:AbortSignal.timeout(55000)});
  const data=await r.json();
  if(!r.ok)throw Error('HTTP '+r.status+' '+(Array.isArray(data.reasons)?data.reasons.filter(s=>typeof s==='string'&&/^[a-z0-9_]+$/.test(s)).join(','):''));
  return data;

@@ -19,5 +19,6 @@ for(const f of ['config.js','legacy-adapter.js']){
 }
 await mkdir(resolve(stage,'asset'),{recursive:true});
 for(const f of await readdir(resolve(root,'asset'),{withFileTypes:true}))if(f.isFile()&&/\.(?:png|jpg|jpeg|webp|svg|ico|gif|woff2|css)$/i.test(f.name))await copyFile(resolve(root,'asset',f.name),resolve(stage,'asset',f.name));
+await import('./build-benchmark.mjs');
 console.log('Built API client and allowlisted static assets in cloudflare/public');
 

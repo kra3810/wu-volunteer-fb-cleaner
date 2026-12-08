@@ -187,3 +187,13 @@ test('runtime status forwards GET without body and handles upstream redirect wit
  assert.equal(redirected.status,503);
  assert.equal((await redirected.json()).code,'UPSTREAM_REDIRECT');
 });
+
+test('benchmark page and script require the same access authentication',async()=>{
+ for(const path of ['/benchmark.html','/ai/benchmark-browser.js']){
+  const req=new Request('https://example.test'+path);
+  assert.equal((await handle(req,env,async()=>false)).status,401);
+  const authorized=await handle(req,env,async()=>true);
+  assert.equal(authorized.status,200);
+  assert.equal(authorized.headers.get('Cache-Control'),'private, no-store');
+ }
+});
