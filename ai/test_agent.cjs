@@ -120,11 +120,40 @@ test('repeated review is corrected without re-executing the same tool',async()=>
  const {a,calls}=setup([plan([query]),plan([query]),plan([query,count]),'{"answer":"ซ่อน 1 แถว ใช้งานจริง 1 คน"}']);
  const r=await a.run('นับแถวซ่อนและนักศึกษาที่ใช้งานจริง',{features:[{hidden:true,valid:true,active:true,student_ref:1}],groups:{all:{active_students:1}}},[]);
  assert.equal(r.tools.length,2);assert.equal(calls.length,4);
- assert.match(calls[2].messages[0].content,/repeated a tool/);
+ assert.match(calls[2].messages[0].content,/repeated an executed tool/);
 });
 test('compound question does not prematurely return a single count',async()=>{
  const count={kind:'count',scope:'all',metric:'active_students'};
  const {a,calls}=setup([JSON.stringify({calls:[count]}),'{"calls":[{"kind":"count","scope":"all","metric":"hidden"}]}','{"answer":"ใช้งานจริง 1 คน ซ่อน 1 แถว"}']);
  const r=await a.run('นับจำนวนนักศึกษาที่ใช้งานจริงและแถวซ่อน',{groups:{all:{active_students:1,hidden:1}}},[]);
  assert.equal(r.tools.length,2);assert.equal(calls.length,3);
+});
+
+
+test('live count-count-calculate trace returns exact numeric result without extra review',async()=>{
+ const {a,calls}=setup([
+  '{"calls":[{"kind":"count","scope":"all","metric":"hidden"},{"kind":"count","scope":"all","metric":"rows"}]}',
+  '{"calls":[{"kind":"calculate","scope":"all","numerator":"hidden","denominator":"rows"}]}'
+ ]);
+ const r=await a.run('แถวที่ถูกซ่อนคิดเป็นกี่เปอร์เซ็นต์ของแถวทั้งหมดในไฟล์นี้',{groups:{all:{hidden:3,rows:8}}},[]);
+ assert.equal(r.percentage,37.5);assert.equal(r.numerator,3);assert.equal(r.denominator,8);
+ assert.match(r.answer,/37\.5%/);assert.equal(calls.length,2);
+});
+test('percentage request cannot end with a count or model-only arithmetic',async()=>{
+ const {a,calls}=setup([
+  '{"calls":[{"kind":"count","scope":"all","metric":"hidden"}]}',
+  '{"answer":"99%"}',
+  '{"calls":[{"kind":"calculate","scope":"all","numerator":"hidden","denominator":"rows"}]}'
+ ]);
+ const r=await a.run('แถวที่ซ่อนคิดเป็นร้อยละเท่าไร',{groups:{all:{hidden:3,rows:8}}},[]);
+ assert.equal(r.percentage,37.5);assert.match(r.answer,/37\.5%/);assert.equal(calls.length,3);
+});
+test('compound calculation retains numeric evidence and answers additional request',async()=>{
+ const {a,calls}=setup([
+  '{"calls":[{"kind":"calculate","scope":"all","numerator":"hidden","denominator":"rows"}]}',
+  '{"calls":[{"kind":"count","scope":"all","metric":"active_students"}]}',
+  '{"answer":"ซ่อน 37.5% และนักศึกษา 4 คน"}'
+ ]);
+ const r=await a.run('ซ่อนกี่เปอร์เซ็นต์และมีคนใช้งานจริงกี่คน',{groups:{all:{hidden:3,rows:8,active_students:4}}},[]);
+ assert.equal(r.percentage,37.5);assert.equal(r.calculations.length,1);assert.match(r.answer,/4 คน/);assert.equal(calls.length,3);
 });

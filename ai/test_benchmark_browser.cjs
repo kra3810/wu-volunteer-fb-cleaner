@@ -141,5 +141,15 @@ test('browser smoke accepts active-scope count and emits version metadata',async
   return {ok:true,status:200,json:async()=>({model,runtime_instance:'instance-a',text:JSON.stringify({calls:[tool]})})};
  });
  const r=await h.run('smoke');
- assert.equal(r.benchmark_version,'2.1-fixture-parity');assert.deepEqual(r.results.map(x=>x.passed),[2,2]);
+ assert.equal(r.benchmark_version,'2.2-verified-calculation');assert.deepEqual(r.results.map(x=>x.passed),[2,2]);
+});
+
+test('replay the real Gemini 3.1 calculation trace with preserved benchmark assertion',async()=>{
+ const {cases,execute}=require('./benchmark.cjs');
+ const c={...cases.find(x=>x.id==='calculate'),mock:[
+  '{"calls":[{"kind":"count","scope":"all","metric":"hidden"},{"kind":"count","scope":"all","metric":"rows"}]}',
+  '{"calls":[{"kind":"calculate","scope":"all","numerator":"hidden","denominator":"rows"}]}'
+ ]};
+ const r=await execute(c,{live:false,model:'mock'});
+ assert.equal(r.pass,true,r.error);assert.equal(r.api_requests,2);
 });
