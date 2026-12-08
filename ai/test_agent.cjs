@@ -57,7 +57,7 @@ test('agent can request a second tool after actual query results',async()=>{
 });
 test('agent refuses a repeated tool plan instead of pretending it obtained more evidence',async()=>{
  const plan='{"calls":[{"kind":"query","scope":"all","conditions":[],"group":"none"}]}';
- const {a}=setup([plan,plan]);
+ const {a}=setup([plan,plan,plan]);
  await assert.rejects(a.run('ตรวจข้อมูล',{features:[]},[]),/เครื่องมือซ้ำ/);
 });
 
@@ -94,4 +94,37 @@ test('summary fallback selects at most five verified items and prioritizes discr
  const r=await a.selectHighlights({question:'ตรวจ',batches});
  assert.equal(r.shown,5);assert.equal(r.displayOnly,true);
  assert.match(r.answer,/^- รหัสผิด \[B6:E1\]/);
+});
+
+test('navigation intent repairs prose-style query before executing and accepts exact equivalent search',async()=>{
+ const {a,calls}=setup([
+  '{"calls":[{"kind":"query","scope":"all","conditions":[{"field":"team","op":"eq","value":2}],"group":"none"}]}',
+  '{"calls":[{"kind":"search","query":"ทีม2","filter":"all"}]}'
+ ]);
+ const r=await a.run('เปิดรายการทีม 2 ให้ดู',{features:[]},[]);
+ assert.equal(r.action.kind,'search');assert.equal(r.action.query,'ทีม2');assert.equal(calls.length,2);
+ assert.match(calls[1].messages[0].content,/explicit requested numeric table conditions/);
+});
+test('search repair retains both numeric conditions rather than silently applying part',async()=>{
+ const {a,calls}=setup([
+  '{"calls":[{"kind":"number","field":"team","value":2}]}',
+  '{"calls":[{"kind":"search","query":"ทีม2 คะแนน0","filter":"all"}]}'
+ ]);
+ const r=await a.run('ค้นหาแถวทีม 2 ที่มีคะแนน 0',{features:[]},[]);
+ assert.equal(r.action.query,'ทีม2 คะแนน0');assert.equal(calls.length,2);
+});
+test('repeated review is corrected without re-executing the same tool',async()=>{
+ const query={kind:'query',scope:'all',conditions:[{field:'hidden',op:'eq',value:true}],group:'none'};
+ const count={kind:'count',scope:'all',metric:'active_students'};
+ const plan=p=>JSON.stringify({calls:p});
+ const {a,calls}=setup([plan([query]),plan([query]),plan([query,count]),'{"answer":"ซ่อน 1 แถว ใช้งานจริง 1 คน"}']);
+ const r=await a.run('นับแถวซ่อนและนักศึกษาที่ใช้งานจริง',{features:[{hidden:true,valid:true,active:true,student_ref:1}],groups:{all:{active_students:1}}},[]);
+ assert.equal(r.tools.length,2);assert.equal(calls.length,4);
+ assert.match(calls[2].messages[0].content,/repeated a tool/);
+});
+test('compound question does not prematurely return a single count',async()=>{
+ const count={kind:'count',scope:'all',metric:'active_students'};
+ const {a,calls}=setup([JSON.stringify({calls:[count]}),'{"calls":[{"kind":"count","scope":"all","metric":"hidden"}]}','{"answer":"ใช้งานจริง 1 คน ซ่อน 1 แถว"}']);
+ const r=await a.run('นับจำนวนนักศึกษาที่ใช้งานจริงและแถวซ่อน',{groups:{all:{active_students:1,hidden:1}}},[]);
+ assert.equal(r.tools.length,2);assert.equal(calls.length,3);
 });

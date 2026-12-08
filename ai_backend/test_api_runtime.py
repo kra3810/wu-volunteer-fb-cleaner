@@ -131,3 +131,13 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(runtime.certification_delay(50,"http_503"),1800)
         self.assertGreaterEqual(runtime.certification_delay(1,"local_rpd"),3600)
         self.assertGreaterEqual(runtime.certification_delay(1,"http_401"),1800)
+
+    def test_plan_invalid_output_repair_is_bounded_and_preserves_question(self):
+        t=runtime.Target("gemini","gemini-3.1-flash-lite","fake")
+        payload=runtime.Generate(messages=[{"role":"system","content":"sys"},{"role":"user","content":"synthetic question"}],stage="plan")
+        with patch.object(runtime,"auth",return_value=True),patch.object(runtime,"targets",return_value=[t]),patch.object(runtime,"certified",{t.id}),patch.object(runtime,"cooldown",{}),patch.object(runtime,"invoke",AsyncMock(side_effect=[runtime.Failure("plan_invalid_output"),'{"calls":[{"kind":"search","query":"ทีม2 คะแนน0","filter":"all"}]}'])) as call:
+            response=asyncio.run(runtime.generate(payload,None))
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(call.await_count,2)
+            self.assertEqual(call.await_args.args[3],"synthetic question")
+            self.assertIn('"kind":"search"',call.await_args.args[2])

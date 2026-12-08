@@ -56,11 +56,11 @@ const cases=[
  {id:'calculate',category:'Calculate',question:'แถวที่ถูกซ่อนคิดเป็นกี่เปอร์เซ็นต์ของแถวทั้งหมดในไฟล์นี้',mock:[plan(calculate)],check:r=>{has(r,'calculate');assert.equal(r.percentage,37.5)}},
  {id:'query',category:'Query',question:'นับแถวที่ถูกซ่อนแต่ไม่ใช่รายการซ้ำ มีกี่แถว',mock:[plan(query),json({answer:'มี 2 แถว'})],check:(r,ctx)=>{has(r,'query');includes(r.answer,/2\s*แถว/);const q=ctx.requests.filter(x=>x.stage==='review').at(-1);assert.ok(q?.body.evidence.some(x=>x.result.rows===2))}},
  {id:'search',category:'Search',question:'ค้นหาแถวทีม 2 ที่มีคะแนน 0',mock:[plan(search)],check:r=>{checkedAction(r,'search',{});assert.ok(/(?:ทีม|team)\s*(?:=\s*)?2/i.test(r.action.query));assert.ok(/(?:คะแนน|score)\s*(?:=\s*)?0/i.test(r.action.query));checkView(r.action,{rows:2})}},
- {id:'navigate',category:'Navigate',question:'เปิดรายการทีม 2 ให้ดู',mock:[plan(nav)],check:r=>{checkedAction(r,'number',{field:'team',value:2});checkView(r.action,{rows:3})}},
+ {id:'navigate',category:'Navigate',question:'เปิดรายการทีม 2 ให้ดู',mock:[plan(nav)],check:r=>{assert.ok(r.action?.kind==='number'&&r.action.field==='team'&&r.action.value===2||r.action?.kind==='search'&&r.action.filter==='all'&&r.action.query.replace(/\s|=/g,'')==='ทีม2','Expected an actual team 2 navigation action');checkView(r.action,{rows:3})}},
  {id:'filter',category:'Filter',question:'กรองให้แสดงเฉพาะแถวที่ถูกซ่อน',mock:[plan(filter)],check:r=>{checkedAction(r,'filter',{filter:'hidden'});checkView(r.action,{rows:3})}},
  {id:'audit',category:'Audit',question:'ตรวจเลขทีมและลำดับว่ามีหมายเลขขาดหรือซ้ำไหม',mock:[plan(audit)],check:r=>{has(r,'audit');includes(r.answer,/ขาดหรือข้อมูลไม่ครบ 1 หมายเลข \(4\)/);includes(r.answer,/ลำดับที่ซ้ำ: 1 หมายเลข/)}},
  {id:'evidence',category:'Evidence',question:'เปิดหลักฐานข้อสังเกตผู้มาแทนให้ดู',mock:[plan(evidence)],check:r=>{checkedAction(r,'observations',{filter:'substitutes'});checkView(r.action,{opened:'substitutes'})}},
- {id:'read_source',category:'Read Source',question:source.question,mock:[plan(rawTool),report(['E1','E2'])],raw:true,check:r=>{has(r.plan,'raw_analysis');assert.ok(r.raw.refs.includes('E1'));assert.ok(r.raw.refs.includes('E2'));assert.ok(!r.raw.refs.includes('E3'));includes(r.raw.answer,/เปลี่ยน|แทน/)}},
+ {id:'read_source',category:'Read Source',question:source.question,mock:[plan(rawTool),report(['E1','E2'])],raw:true,check:r=>{has(r.plan,'raw_analysis');assert.ok(r.raw.refs.includes('E1'),'Missing substitution evidence E1');assert.ok(r.raw.refs.includes('E2'),'Missing correction evidence E2');assert.ok(!r.raw.refs.includes('E3'),'Unexpected finding on normal source E3');includes(r.raw.answer,/เปลี่ยน|แทน/)}},
  {id:'compare',category:'Compare',question:'เปรียบเทียบข้อความต้นฉบับกับข้อมูลในตารางทั้งไฟล์',mock:[plan(compareTool),report(['E2'])],raw:true,check:r=>{has(r.plan,'compare');assert.ok(r.raw.refs.includes('E2'));includes(r.raw.answer,/กตัญญู/);includes(r.raw.answer,/ใจอาสา/)}},
  {id:'context',category:'Context',question:'แล้วถ้าคิดเป็นเปอร์เซ็นต์ล่ะ',history:[{role:'user',content:'แถวที่ซ่อนมีกี่แถวจากทั้งหมด'},{role:'assistant',content:'ซ่อน 3 แถว จากทั้งหมด 8 แถว'}],mock:[plan(calculate)],check:r=>assert.equal(r.percentage,37.5)},
  {id:'highlights',category:'Synthesis',special:'highlights',mock:[json({selected:[6,2]})],check:r=>{assert.equal(r.displayOnly,false);assert.ok(r.shown<=5);assert.ok(r.refs.includes('B6:E1'));includes(r.answer,/รหัสผิด/)}},
@@ -93,7 +93,7 @@ function setup(c,options){
   const call={stage:opts.stage,body:JSON.parse(messages[1].content),model:null,elapsed_ms:0,wait_ms:0,gateway_ms:0,sent:false};
   requests.push(call);const start=performance.now();
   try{
-   if(!options.live){if(!responses.length)throw Error('unexpected call');call.model='mock';return responses.shift()}
+   if(!options.live){if(!responses.length)throw Error('unexpected call');call.model='mock';call.output=responses.shift();return call.output}
    if(options.budget.used>=options.budget.limit)throw Error('Benchmark API request budget exhausted');
    const wait=Math.max(0,options.budget.next-Date.now()),waitStart=performance.now();
    try{if(wait)await sleep(wait)}finally{call.wait_ms=Math.round(performance.now()-waitStart)}
@@ -103,7 +103,7 @@ function setup(c,options){
    const gatewayStart=performance.now();let result;
    try{result=await request(options.config,'generate',{messages,stage:opts.stage,max_tokens:opts.maxTokens||900,exclude:options.exclude})}
    finally{call.gateway_ms=Math.round(performance.now()-gatewayStart)}
-   call.model=result.model;lastModel=result.model;
+   call.model=result.model;lastModel=result.model;call.output=String(result.text||'').slice(0,4000);
    if(result.model!==options.model)throw Error('Unexpected model; isolated model benchmark invalid');
    return result.text;
   }finally{call.elapsed_ms=Math.round(performance.now()-start)}
@@ -126,7 +126,7 @@ async function execute(c,options){
   c.check?.(result,{requests});
  }catch(e){error=String(e.message||e).slice(0,240)}
  const cancelled=!!options.config?.signal?.aborted;
- return {id:c.id,category:c.category,pass:cancelled?null:!error,error:cancelled?'cancelled':error,elapsed_ms:Math.round(performance.now()-start),wait_ms:requests.reduce((n,x)=>n+x.wait_ms,0),gateway_ms:requests.reduce((n,x)=>n+x.gateway_ms,0),api_requests:options.live?requests.filter(x=>x.sent).length:requests.length,stages:requests.map(x=>({stage:x.stage,model:x.model,elapsed_ms:x.elapsed_ms,wait_ms:x.wait_ms,gateway_ms:x.gateway_ms,sent:x.sent}))};
+ return {id:c.id,category:c.category,pass:cancelled?null:!error,error:cancelled?'cancelled':error,elapsed_ms:Math.round(performance.now()-start),wait_ms:requests.reduce((n,x)=>n+x.wait_ms,0),gateway_ms:requests.reduce((n,x)=>n+x.gateway_ms,0),api_requests:options.live?requests.filter(x=>x.sent).length:requests.length,stages:requests.map(x=>({stage:x.stage,model:x.model,elapsed_ms:x.elapsed_ms,wait_ms:x.wait_ms,gateway_ms:x.gateway_ms,sent:x.sent,output:x.output||null}))};
 }
 async function main(){
  const args=process.argv.slice(2),live=args.includes('--live'),selected=args.find(x=>x.startsWith('--case='))?.split('=')[1],modelArg=args.find(x=>x.startsWith('--model='))?.split('=')[1];
