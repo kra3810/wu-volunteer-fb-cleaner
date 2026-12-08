@@ -83,7 +83,11 @@ function page({next='/',message='',status=200,logout=false,remember=true,documen
 #wu-access-modal .access-footer .foot{text-align:left}
 #wu-access-modal a{color:var(--accent)}
 @media(max-width:480px){#wu-access-modal{padding:16px}#wu-access-modal .access-head{padding:22px}#wu-access-modal .access-body{padding:22px}#wu-access-modal .access-footer{padding:14px 22px}}
-@media(prefers-reduced-motion:reduce){#wu-access-modal .card{animation:none}}
+#wu-access-modal{transition:backdrop-filter 700ms cubic-bezier(.22,.61,.36,1),-webkit-backdrop-filter 700ms cubic-bezier(.22,.61,.36,1),background-color 700ms cubic-bezier(.22,.61,.36,1)}
+#wu-access-modal .card{transition:opacity 420ms ease,transform 420ms cubic-bezier(.22,.61,.36,1)}
+#wu-access-modal.is-unlocking{backdrop-filter:blur(0px) saturate(1);-webkit-backdrop-filter:blur(0px) saturate(1);background-color:transparent}
+#wu-access-modal.is-unlocking .card{opacity:0;transform:translateY(-8px) scale(.98);pointer-events:none}
+@media(prefers-reduced-motion:reduce){#wu-access-modal,#wu-access-modal .card{animation:none;transition:none}}
 </style></head><body><main id="wu-access-modal" class="overlay"><section class="card" role="dialog" aria-modal="true" aria-labelledby="title" aria-describedby="login-subtitle"><header class="access-head"><div class="lock" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></div>
 <div><div class="access-brand">WU SCORE</div><h1 id="title">${logout?'ออกจากระบบ':'เข้าสู่ระบบคีย์คะแนน'}</h1></div></header><div class="access-body"><p class="sub" id="login-subtitle">${logout?'ลบการจดจำการเข้าสู่ระบบบนเบราว์เซอร์นี้':'กรอกรหัสผ่านเพื่อเข้าใช้งานระบบจัดการคะแนน'}</p>
 <div class="error" id="login-error" role="alert" aria-live="polite" ${message?'':'hidden'}>${escapeHTML(message)}</div>
@@ -93,6 +97,7 @@ ${logout?`<form method="post" action="/auth/logout"><button class="primary">อ�
  const form=document.getElementById('login-form'),pin=document.getElementById('pin'),reveal=document.getElementById('reveal');
  if(!form||!pin||!reveal)return;
  const button=document.getElementById('submit'),error=document.getElementById('login-error');
+ const overlay=document.getElementById('wu-access-modal');let unlocking=false;
  reveal.addEventListener('click',()=>{const show=pin.type==='password';pin.type=show?'text':'password';reveal.textContent=show?'ซ่อน':'แสดง';reveal.setAttribute('aria-pressed',String(show));reveal.setAttribute('aria-label',show?'ซ่อนรหัสผ่าน':'แสดงรหัสผ่าน');pin.focus()});
  function showError(message){error.textContent=message;error.hidden=false;pin.value='';pin.focus()}
  form.addEventListener('submit',async event=>{
@@ -106,11 +111,18 @@ ${logout?`<form method="post" action="/auth/logout"><button class="primary">อ�
     button.textContent='กำลังเข้าสู่ระบบ…';
     const target=new URL(result.next||'/',location.origin);
     if(target.origin!==location.origin)throw Error('Invalid destination');
+    unlocking=true;
+    overlay.classList.add('is-unlocking');
+    // The existing page stays inert until the verified session loads the
+    // original application. Never remove the gate on a failed response.
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+     await new Promise(resolve=>setTimeout(resolve,720));
+    }
     location.replace(target.pathname+target.search+target.hash);return;
    }
    showError(typeof result?.message==='string'?result.message:response.status===403?'ไม่สามารถยืนยันคำขอได้ กรุณาลองใหม่':'ระบบตรวจสอบรหัสยังไม่พร้อม กรุณาลองใหม่');
-  }catch{showError('เชื่อมต่อระบบไม่สำเร็จ กรุณาลองใหม่')}
-  finally{button.disabled=false;button.textContent='เข้าสู่ระบบ'}
+  }catch{unlocking=false;overlay.classList.remove('is-unlocking');showError('เชื่อมต่อระบบไม่สำเร็จ กรุณาลองใหม่')}
+  finally{if(!unlocking){button.disabled=false;button.textContent='เข้าสู่ระบบ'}}
  });
 })();
 </script></body></html>`;
