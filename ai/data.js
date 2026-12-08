@@ -83,8 +83,9 @@ function openObservations(kind){
  if(!observationKeys.includes(kind)||!currentObservations())return null;
  const bar=document.getElementById('substitutionStatsBar'),details=bar?.querySelector('details');
  const count=observations.groups[kind].length;
- if(count&&details){details.open=true;const target=document.getElementById('wu-ai-evidence-'+kind)||bar;target.scrollIntoView({behavior:'smooth',block:'center'})}
- return {count,opened:!!(count&&details)};
+ const target=document.getElementById('wu-ai-evidence-'+kind);
+ if(count&&details&&target){details.open=true;target.scrollIntoView({behavior:'smooth',block:'center'})}
+ return {count,opened:!!(count&&details&&target&&details.open)};
 }
 // Same eligibility as the existing sequence diagnostic, scoped per source file.
 function sequenceNumber(r){

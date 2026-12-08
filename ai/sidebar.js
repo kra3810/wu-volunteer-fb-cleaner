@@ -10,21 +10,26 @@ panel.innerHTML=`
  <div class="absolute top-0 right-0 w-32 h-32 bg-indigo-500/10 rounded-full blur-2xl -translate-y-1/2 translate-x-1/2 pointer-events-none"></div>
  <div class="relative flex items-center justify-between gap-2">
   <h2 class="flex items-center gap-2.5 min-w-0">
-   <span class="w-8 h-8 shrink-0 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 shadow-lg shadow-indigo-500/30 flex items-center justify-center text-white">
+   <span class="wu-ai-brand-icon w-8 h-8 shrink-0 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 shadow-lg shadow-indigo-500/30 flex items-center justify-center text-white">
     <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M10.5 2.5l2.3 6.2 6.2 2.3-6.2 2.3-2.3 6.2-2.3-6.2L2 11l6.2-2.3zM19 2v5m-2.5-2.5h5M19.5 16v4m-2-2h4"/></svg>
    </span>
    <span class="wu-ai-heading text-xl font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 to-purple-600 dark:from-indigo-400 dark:to-purple-400">WU AI</span>
   </h2>
   <button type="button" id="wu-ai-back" class="shrink-0 flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/50 rounded-xl px-2.5 py-2 transition-colors"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7"/></svg>เมนูหลัก</button>
  </div>
- <div id="wu-ai-status" class="text-xs text-slate-500 dark:text-slate-400 mt-2 font-medium" role="status">AI ทำงานบนอุปกรณ์ของคุณ · เปิด AI เพื่อเตรียมโมเดล</div>
- <div class="wu-ai-context relative mt-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-white/5 overflow-hidden">
-  <div class="absolute inset-0 bg-gradient-to-br from-transparent to-indigo-500/5 pointer-events-none"></div>
-  <div class="relative flex items-start gap-2.5">
-   <svg class="w-4 h-4 mt-0.5 shrink-0 text-indigo-500 dark:text-indigo-400" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
-   <div class="min-w-0"><strong id="wu-ai-context" class="block text-sm font-bold text-slate-700 dark:text-slate-200">หน้าหลัก</strong><div id="wu-ai-detail" class="text-xs mt-0.5 text-slate-500 dark:text-slate-400">ยังไม่ได้เลือกห้อง</div></div>
-  </div>
+ <div class="wu-ai-status-row">
+  <div id="wu-ai-status" class="text-xs text-slate-500 dark:text-slate-400 font-medium" role="status">ตรวจสอบ API</div>
  </div>
+ <details class="wu-ai-context bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-white/5">
+  <summary class="wu-ai-context-summary">
+   <svg class="w-4 h-4 shrink-0 text-indigo-500 dark:text-indigo-400" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+   <strong id="wu-ai-context" class="text-xs font-bold text-slate-700 dark:text-slate-200">หน้าหลัก</strong>
+   <svg class="wu-ai-context-chevron w-3.5 h-3.5 shrink-0 text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+  </summary>
+  <div class="wu-ai-context-extra">
+   <div id="wu-ai-detail" class="text-xs text-slate-500 dark:text-slate-400">ยังไม่ได้เลือกห้อง</div>
+  </div>
+ </details>
 </header>
 <div id="wu-ai-chat" class="custom-scrollbar" role="log" aria-live="polite" aria-label="บทสนทนา"></div>
 <div class="wu-ai-suggestions">
@@ -32,6 +37,7 @@ panel.innerHTML=`
  <button class="wu-ai-prompt px-3 py-2 rounded-xl text-xs font-semibold text-indigo-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-900/30 border border-indigo-100 dark:border-indigo-500/20 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors" type="button" data-prompt="สรุปข้อมูลในห้องนี้">สรุปข้อมูล</button>
  <button class="wu-ai-prompt px-3 py-2 rounded-xl text-xs font-semibold text-indigo-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-900/30 border border-indigo-100 dark:border-indigo-500/20 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors" type="button" data-prompt="ตรวจสอบข้อมูลซ้ำ">ตรวจสอบข้อมูลซ้ำ</button>
  <button class="wu-ai-prompt px-3 py-2 rounded-xl text-xs font-semibold text-indigo-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-900/30 border border-indigo-100 dark:border-indigo-500/20 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors" type="button" data-prompt="ตรวจสอบเลขทีมและลำดับ">ตรวจสอบทีม</button>
+ <button class="wu-ai-prompt px-3 py-2 rounded-xl text-xs font-semibold text-indigo-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-900/30 border border-indigo-100 dark:border-indigo-500/20 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors" type="button" data-raw-analysis="true" data-prompt="วิเคราะห์ข้อความต้นฉบับทั้งหมดว่ามีปัญหาอะไรบ้าง">วิเคราะห์ต้นฉบับ</button>
 </div>
 <footer class="wu-ai-footer border-t border-slate-200/50 dark:border-white/5">
  <form id="wu-ai-form" class="flex items-end gap-2 p-1.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-white/10 focus-within:ring-2 focus-within:ring-indigo-500/30 transition-shadow">
@@ -51,13 +57,13 @@ const pending=new Map();
 const status=byId("wu-ai-status");
 // Inference and tools run only in this browser.
 const modelName='WU AI · Cloud API';
-const readyLabel=()=>modelName+' · พร้อมใช้งาน';
+const readyLabel=()=> 'Cloud API · พร้อมใช้งาน';
 let modelLoad=null,modelGeneration=0;
-const controls=document.createElement('div');controls.className='flex flex-wrap gap-2 mt-2 text-xs';
+const controls=document.createElement('div');controls.className='wu-ai-status-controls';
 const release=document.createElement('button');release.type='button';release.textContent='ตัดการเชื่อมต่อ AI';release.className='wu-ai-raw-button';
 const cancel=document.createElement('button');cancel.type='button';cancel.textContent='หยุดงาน AI';cancel.className='wu-ai-raw-button';cancel.hidden=true;
 const retry=document.createElement('button');retry.type='button';retry.textContent='ตรวจสอบ API อีกครั้ง';retry.className='wu-ai-raw-button';retry.hidden=true;controls.append(cancel,retry);status.after(controls);
-const privacyNotice=document.createElement("p");privacyNotice.className="text-xs text-slate-500 mt-1";privacyNotice.textContent="คำถามส่งไปประมวลผลผ่าน Gemini API โปรดไม่พิมพ์ชื่อจริง รหัสนักศึกษา เบอร์โทร หรือข้อมูลส่วนบุคคล ต้นฉบับจะส่งเมื่อยืนยันเท่านั้น";controls.after(privacyNotice);
+const privacyNotice=document.createElement("p");privacyNotice.className="text-xs text-slate-500 mt-1";privacyNotice.textContent="คำถามส่งไปประมวลผลผ่าน Gemini API โปรดไม่พิมพ์ชื่อจริง รหัสนักศึกษา เบอร์โทร หรือข้อมูลส่วนบุคคล ต้นฉบับจะส่งเมื่อยืนยันเท่านั้น";panel.querySelector('.wu-ai-context-extra').appendChild(privacyNotice);
 function modelProgress(percent,stage){status.textContent='WU AI'+(Number.isFinite(percent)?' · '+percent.toFixed(1)+'%':'')+(stage?' · '+String(stage).slice(0,220):' · กำลังเตรียมโมเดล');}
 function checkBackend(){
  retry.hidden=true;
@@ -179,8 +185,20 @@ function applyView(action,expected){
   return 'ปรับตารางไม่สำเร็จ กรุณาลองใหม่';
  }
 }
+function sourceVersion(){
+ try{
+  const c=context();
+  if(!c.room||typeof allFilesData==='undefined'||typeof rawThreadsData==='undefined')return null;
+  const files=c.combined?Object.keys(allFilesData).sort():[c.file];
+  if(!files.length||!files.every(f=>f&&Array.isArray(allFilesData[f])))return null;
+  return JSON.stringify([c.room,files.map(f=>[f,allFilesData[f],rawThreadsData[f]||{},typeof fileScores==='undefined'?null:fileScores[f]||null])]);
+ }catch{return null}
+}
 function queueRaw(history,action,message,expected){
  if(viewState()!==expected)return {role:'assistant',text:'มุมมองเปลี่ยนแล้ว กรุณาสั่งวิเคราะห์อีกครั้ง'};
+ const version=sourceVersion();
+ const cached=[...history].reverse().find(m=>m.rawReport&&!m.evidenceFollowup&&m.rawQuestion===message&&m.rawAction===JSON.stringify(action)&&m.rawVersion===version&&version&&m.rawReport.complete&&!m.rawReport.skipped&&!m.rawReport.truncated&&m.expectedView===expected);
+ if(cached)return {...cached,rawReport:{...cached.rawReport},privateSearch:true};
  const result=window.WUAIRaw?.collect(context(),action,message);
  if(!result||result.error)return {role:'assistant',text:result?.error||'ยังไม่มีข้อมูลต้นฉบับในห้องนี้'};
  const s=result.summary;
@@ -195,14 +213,14 @@ function queueRaw(history,action,message,expected){
        'เตรียมอ่าน '+s.selected_threads+' สาย แบ่งวิเคราะห์เป็น '+result.batches.length+' ชุด'+
        (notices.length?'\nข้อจำกัด: '+notices.join(' · '):'')+
        '\nเลือกโหมดส่งข้อมูลด้านล่าง ระบบจะแสดงข้อค้นพบสำคัญพร้อมรหัสนักศึกษาและหลักฐานในสรุปเดียว โปรดตรวจข้อมูลและยืนยันว่ามีสิทธิ์ส่งก่อนเริ่มวิเคราะห์',
-  rawPreview:result,rawResults:[],rawApproved:false,rawFailed:false,rawAllowIdentifiers:false,rawRoom:context().room,expected,privateSearch:true
+  rawPreview:result,rawResults:[],rawApproved:false,rawFailed:false,rawAllowIdentifiers:false,rawRoom:context().room,expected,rawVersion:version,rawQuestion:message,rawAction:JSON.stringify(action),privateSearch:true
  };
 }
 function publishRawResult(msg,history,complete){
  const prepared=msg.rawPreview,s=prepared.summary;
  const total=prepared.batches.length,done=msg.rawResults.length;
  if(!done)return;
- const items=msg.rawResults.map((item,i)=>({
+ const items=msg.rawResults.map(item=>{const i=item.batchIndex;return ({
   ...item,
   aliases:msg.rawAllowIdentifiers?new Map():window.WUAIRaw.displayAliases(prepared,i),
   threads:prepared.batches[i].payload.threads.map(thread=>({
@@ -212,20 +230,20 @@ function publishRawResult(msg,history,complete){
    unmatched:thread.unmatched_id_candidates.length
   })),
   sourceRefs:prepared.batches[i].refs
- }));
+ })});
  const report={
   complete,
   scanned:s.scanned_threads,candidate:s.candidate_threads,
   processed:items.reduce((n,item)=>n+item.count,0),
   skipped:s.skipped_threads,truncated:s.truncated_threads,
-  batches:total,ai:items.filter(x=>x.mode==='agent').length,
+  batches:total,failedBatches:total-done,ai:items.filter(x=>x.mode==='agent').length,
   local:items.filter(x=>x.mode==='local').length,
   identified:!!msg.rawAllowIdentifiers,
   synthesis:msg.rawSynthesis||null,
   synthesisFailure:msg.rawSynthesisFailure||null,
   items
  };
- const next={role:'assistant',text:'',rawReport:report,privateSearch:true,failed:!complete,evidenceRoom:msg.rawRoom};
+ const next={role:'assistant',text:'',rawReport:report,privateSearch:true,failed:!complete,evidenceRoom:msg.rawRoom,rawVersion:msg.rawVersion,rawQuestion:msg.rawQuestion,rawAction:msg.rawAction,rawScope:prepared.batches[0]?.payload.scope,expectedView:msg.expected};
  if(msg.rawResultMessage&&history.includes(msg.rawResultMessage))Object.assign(msg.rawResultMessage,next);
  else {msg.rawResultMessage=next;history.push(next)}
 }
@@ -233,10 +251,10 @@ async function synthesizeRawBatches(msg,controller){
  const source=msg.rawPreview,results=msg.rawResults;
  const aiCount=results.filter(item=>item.mode==='agent').length;
  if(!aiCount)return;
- const batches=results.map((item,index)=>({
-  index:index+1,mode:item.mode,
+ const batches=results.map(item=>({
+  index:item.batchIndex+1,mode:item.mode,
   answer:String(item.answer||''),
-  refs:item.mode==='agent'?item.refs.filter(ref=>source.batches[index].refs.has(ref)):[]
+  refs:item.mode==='agent'?item.refs.filter(ref=>source.batches[item.batchIndex].refs.has(ref)):[]
  }));
  const question=window.WUAIRaw.payloadForApproval(source,0,msg.rawAllowIdentifiers).question.slice(0,1000);
  const body={question,approved:true,allow_identifiers:msg.rawAllowIdentifiers,
@@ -256,76 +274,83 @@ async function synthesizeRawBatches(msg,controller){
   msg.rawSynthesisFailure=output.reason||'ยังไม่สามารถสังเคราะห์ข้อค้นพบได้';
  }
 }
+function rawRetryDelay(errors){
+ if(errors.some(e=>e.reasons?.includes('local_rpd')))return null;
+ if(errors.some(e=>e.status===429||e.reasons?.some(r=>['quota','local_rpm'].includes(r))||/ขีดจำกัด|โควตา/i.test(e.message)))return 61000;
+ return 2500;
+}
+function rawDelay(ms,signal){
+ return new Promise((resolve,reject)=>{
+  if(signal.aborted){reject(new DOMException('ยกเลิก','AbortError'));return}
+  const stop=()=>{clearTimeout(timer);reject(new DOMException('ยกเลิก','AbortError'))};
+  const timer=setTimeout(()=>{signal.removeEventListener('abort',stop);resolve()},ms);
+  signal.addEventListener('abort',stop,{once:true});
+ });
+}
 async function approveRaw(msg,allowIdentifiers=false){
- if(allowIdentifiers&&!window.WUAIDevice?.identifiedAllowed?.())throw Error("โหมดส่งข้อมูลจริงยังไม่เปิดใช้กับบริการนี้");
+ if(allowIdentifiers&&!window.WUAIDevice?.identifiedAllowed?.())throw Error('โหมดส่งข้อมูลจริงยังไม่เปิดใช้กับบริการนี้');
  const requestKey=key,history=chats.get(key);
  if(!history?.includes(msg)||!msg.rawPreview||pending.has(key))return;
- if(viewState()!==msg.expected){msg.rawState='มุมมองเปลี่ยนแล้ว กรุณาสั่งใหม่';msg.rawFailed=true;draw();return}
+ const stillCurrent=()=>viewState()===msg.expected&&(!msg.rawVersion||sourceVersion()===msg.rawVersion);
+ if(!stillCurrent()){msg.rawState='ข้อมูลหรือมุมมองเปลี่ยนแล้ว กรุณาสั่งใหม่';msg.rawFailed=true;draw();return}
  if(pending.size){msg.rawState='AI กำลังทำงานอื่นอยู่';draw();return}
- const prepared=msg.rawPreview;
- if(msg.rawApproved && msg.rawAllowIdentifiers!==!!allowIdentifiers)return; // Resume cannot change permission.
- msg.rawAllowIdentifiers=!!allowIdentifiers;
- msg.rawApproved=true;msg.rawFailed=false;
- const controller=new AbortController();
- pending.set(requestKey,controller);
+ const prepared=msg.rawPreview,total=prepared.batches.length;
+ if(msg.rawApproved&&msg.rawAllowIdentifiers!==!!allowIdentifiers)return;
+ msg.rawAllowIdentifiers=!!allowIdentifiers;msg.rawApproved=true;msg.rawFailed=false;
+ const controller=new AbortController();pending.set(requestKey,controller);
+ const paint=()=>{if(opened&&key===requestKey)draw()};
+ const check=()=>{if(controller.signal.aborted)throw new DOMException('ยกเลิก','AbortError');if(!stillCurrent())throw Error('ข้อมูลหรือมุมมองเปลี่ยนระหว่างวิเคราะห์ กรุณาสั่งใหม่')};
  refresh();draw();
+ let errors=[];
  try{
-  // A transient failure in one batch must not disable AI for later batches.
-  for(let i=msg.rawResults.length;i<prepared.batches.length;i++){
-   if(viewState()!==msg.expected)throw Error('มุมมองข้อมูลเปลี่ยนระหว่างวิเคราะห์ จึงหยุดเพื่อป้องกันการใช้ข้อมูลคนละชุด');
-   msg.rawState='กำลังวิเคราะห์ชุด '+(i+1)+'/'+prepared.batches.length+'…';
-   if(opened&&key===requestKey)draw();
-   const batch=prepared.batches[i];
-   const outbound=window.WUAIRaw.payloadForApproval(prepared,i,msg.rawAllowIdentifiers);
-   const data=await window.WUAIAgent.analyzeRaw(outbound,{signal:controller.signal,progress:modelProgress});
-   if(!data||data.mode!=='agent'||typeof data.answer!=='string'||!data.answer.trim())throw Error('AI ผ่าน API ยังวิเคราะห์ชุดนี้ไม่สำเร็จ');
-   if(chats.get(requestKey)!==history)return;
-   const answer=msg.rawAllowIdentifiers?data.answer:data.answer.replace(/(?<!\d)\d{7,16}(?!\d)/g,'[รหัสปกปิด]');
-   msg.rawResults.push({count:batch.payload.threads.length,answer,refs:Array.isArray(data.refs)?data.refs:[],mode:data.mode==='local'?'local':'agent'});
-
-  }
-  if(chats.get(requestKey)!==history)return;
-  publishRawResult(msg,history,msg.rawResults.length===1); // Synthesis still pending for multiple batches.
-  if(opened&&key===requestKey)draw();
-  const hasFindings=msg.rawResults.some(item=>item.mode==='agent'&&item.refs.length);
-  if(msg.rawResults.length>=2&&!hasFindings)publishRawResult(msg,history,true);
-  if(hasFindings){
-   msg.rawState='กำลังสรุปประเด็นร่วมจากผลวิเคราะห์หลายชุด…';
-   if(opened&&key===requestKey)draw();
-   try{msg.rawSynthesisFailure=null;await synthesizeRawBatches(msg,controller)}
-   catch(error){
-    if(controller.signal.aborted)throw error;
-    const lines=[],refs=new Set();
-    msg.rawResults.forEach((item,i)=>{
-     if(item.mode!=='agent')return;
-     const valid=new Set(item.refs);
-     for(const line of String(item.answer||'').split('\n')){
-      if(!line.startsWith('- '))continue;
-      const citations=[...line.matchAll(/\[(E\d+)\]/g)].map(m=>m[1]);
-      if(!citations.length||citations.some(ref=>!valid.has(ref)))continue;
-      const rewritten=line.replace(/\[(E\d+)\]/g,(_,ref)=>{
-       const full='B'+(i+1)+':'+ref;refs.add(full);return '['+full+']';
-      });
-      lines.push(rewritten);
-     }
-    });
-    if(lines.length){
-     const top=lines.slice(0,5);
-     msg.rawSynthesis={answer:top.join('\n'),refs:[...new Set(top.flatMap(line=>[...line.matchAll(/\[(B\d+:E\d+)\]/g)].map(m=>m[1])))],displayOnly:true,totalFindings:lines.length,shown:top.length};
-     msg.rawSynthesisFailure=null;
-    }else msg.rawSynthesisFailure='สรุปรวมไม่ได้ · ผลรายชุดยังแสดงด้านล่าง';
+  const completed=new Set(msg.rawResults.map(item=>item.batchIndex));
+  // Two bounded passes, retaining successful batches and their original citation indexes.
+  for(let pass=0;pass<2;pass++){
+   errors=[];
+   for(let i=0;i<total;i++){
+    if(completed.has(i))continue;
+    check();
+    msg.rawState='ตรวจแล้ว '+completed.size+'/'+total+' ชุด · กำลัง'+(pass?'ลองอีกครั้ง':'วิเคราะห์')+'ชุด '+(i+1);paint();
+    try{
+     const batch=prepared.batches[i],outbound=window.WUAIRaw.payloadForApproval(prepared,i,msg.rawAllowIdentifiers);
+     const data=await window.WUAIAgent.analyzeRaw(outbound,{signal:controller.signal,progress:modelProgress});
+     check();
+     if(chats.get(requestKey)!==history)return;
+     if(!data||data.mode!=='agent'||typeof data.answer!=='string'||!data.answer.trim())throw Error('AI ยังวิเคราะห์ชุดนี้ไม่สำเร็จ');
+     const answer=msg.rawAllowIdentifiers?data.answer:data.answer.replace(/(?<!\d)\d{7,16}(?!\d)/g,'[รหัสปกปิด]');
+     msg.rawResults.push({batchIndex:i,count:batch.payload.threads.length,answer,refs:Array.isArray(data.refs)?data.refs:[],mode:'agent'});
+     msg.rawResults.sort((a,b)=>a.batchIndex-b.batchIndex);completed.add(i);
+    }catch(e){
+     check();
+     errors.push(e);
+     if([400,401,403,413].includes(e.status))throw e;
+     if(e.reasons?.includes('local_rpd'))break;
+     // Don't flood either provider when both are out of per-minute capacity.
+     if(rawRetryDelay([e])>=61000)break;
+    }
    }
-   if(chats.get(requestKey)!==history)return;
-   publishRawResult(msg,history,!!msg.rawSynthesis);
+   if(completed.size===total||pass===1)break;
+   const delay=rawRetryDelay(errors);if(delay===null)break;
+   msg.rawState='ตรวจแล้ว '+completed.size+'/'+total+' ชุด · ระบบจะลองเฉพาะชุดที่เหลืออัตโนมัติ';paint();
+   await rawDelay(delay,controller.signal);
   }
-  if(hasFindings&&!msg.rawSynthesis){msg.rawFailed=true;msg.rawState='วิเคราะห์รายชุดแล้ว แต่ยังสรุปรวมไม่สำเร็จ · กดวิเคราะห์ต่อ';}
-  else{msg.rawPreview=null;msg.rawState=null;}
+  check();if(chats.get(requestKey)!==history)return;
+  const complete=completed.size===total;
+  msg.rawSynthesis=null;msg.rawSynthesisFailure=null;
+  if(msg.rawResults.length){
+   msg.rawState='กำลังคัดประเด็นสำคัญจาก '+completed.size+'/'+total+' ชุด';paint();
+   try{await synthesizeRawBatches(msg,controller)}catch(e){if(controller.signal.aborted)throw e;msg.rawSynthesisFailure='ยังจัดลำดับประเด็นไม่สำเร็จ ผลรายชุดยังอยู่';}
+   check();
+   publishRawResult(msg,history,complete);
+  }
+  msg.rawFailed=!complete;
+  if(complete){msg.rawPreview=null;msg.rawState=null;}
+  else msg.rawState='ตรวจสำเร็จ '+completed.size+'/'+total+' ชุด · เหลือ '+(total-completed.size)+' ชุดที่ยังไม่ผ่าน ('+(errors[0]?.message||'API ไม่พร้อม')+') · กดวิเคราะห์ต่อเฉพาะส่วนที่เหลือ';
  }catch(err){
   if(chats.get(requestKey)!==history)return;
   msg.rawFailed=true;
-  const reason=err.name==='AbortError'?'ยกเลิกแล้ว · กดวิเคราะห์ต่อได้':err.name==='TimeoutError'?'ชุดปัจจุบันใช้เวลานานเกินกำหนด':String(err.message||'วิเคราะห์ไม่สำเร็จ');
-  msg.rawState='สำเร็จ '+msg.rawResults.length+'/'+prepared.batches.length+' ชุด · '+reason;
-  publishRawResult(msg,history,false);
+  msg.rawState='ตรวจสำเร็จ '+msg.rawResults.length+'/'+total+' ชุด · '+(err.name==='AbortError'?'ยกเลิกแล้ว':String(err.message||'วิเคราะห์ไม่สำเร็จ'));
+  if(msg.rawResults.length){msg.rawSynthesis=null;publishRawResult(msg,history,false);}
  }finally{
   if(pending.get(requestKey)===controller)pending.delete(requestKey);
   if(opened&&key===requestKey){refresh();draw();if(window.WUAIDevice?.ready())status.textContent=readyLabel()}
@@ -338,6 +363,7 @@ function renderRawReport(bubble,msg){
  const report=msg.rawReport;
  // Resolve source references locally for display only. Never attribute a finding to
  // every student in a multi-person thread; the IDs are navigation context.
+ const byBatch=n=>report.items.find((item,i)=>(item.batchIndex??i)===Number(n)-1);
  const idsFor=(item,ref)=>item?.threads?.find(t=>t.ref===ref)?.studentIds||[];
  const labelFor=(item,ref)=>{
   const ids=idsFor(item,ref);
@@ -348,7 +374,7 @@ function renderRawReport(bubble,msg){
   const citations=[...line.matchAll(/\[(?:B(\d+):)?(E\d+)\]/g)];
   const known=new Map();
   for(const [,batch,ref] of citations){
-   const target=batch?report.items[Number(batch)-1]:item;
+   const target=batch?byBatch(batch):item;
    for(const [alias,id] of Object.entries(target?.aliases?.get(ref)||{})){
     if(!known.has(alias))known.set(alias,new Set());
     known.get(alias).add(id);
@@ -358,7 +384,7 @@ function renderRawReport(bubble,msg){
    const ids=known.get(alias);return ids?.size===1?'รหัส '+[...ids][0]:alias;
   });
   return restored.replace(/\[(?:B(\d+):)?(E\d+)\]/g,(all,batch,ref)=>{
-   const target=batch?report.items[Number(batch)-1]:item;
+   const target=batch?byBatch(batch):item;
    if(!target)return all;
    const source=target.sourceRefs?.get(ref);
    return '('+labelFor(target,ref)+')';
@@ -368,10 +394,10 @@ function renderRawReport(bubble,msg){
  const header=document.createElement('div');
  header.className='wu-ai-report-header';
  const title=document.createElement('strong');
- title.textContent='สรุปการตรวจข้อมูลต้นฉบับ';
+ title.textContent=msg.evidenceFollowup?'คำตอบจากผลวิเคราะห์ก่อนหน้า':'สรุปการตรวจข้อมูลต้นฉบับ';
  const status=document.createElement('span');
  status.className='wu-ai-report-status';
- status.textContent=!report.complete?'AI วิเคราะห์ยังไม่ครบ / รอสรุปรวม':report.local?(report.ai?'AI วิเคราะห์บางส่วน':'ตรวจโครงสร้างเท่านั้น'):(report.truncated||report.skipped?'AI วิเคราะห์ข้อมูลบางส่วน':'AI วิเคราะห์ครบทุกชุดที่เลือก');
+ status.textContent=!report.complete?'ตรวจยังไม่ครบ · เหลือ '+(report.failedBatches??(report.batches-report.items.length))+' ชุด':report.local?(report.ai?'AI วิเคราะห์บางส่วน':'ตรวจโครงสร้างเท่านั้น'):(report.truncated||report.skipped?'AI วิเคราะห์ข้อมูลบางส่วน':'AI วิเคราะห์ครบทุกชุดที่เลือก');
  header.append(title,status);bubble.appendChild(header);
 
  const intro=document.createElement('p');
@@ -417,7 +443,7 @@ function renderRawReport(bubble,msg){
   const section=document.createElement('section');
   section.className='wu-ai-report-synthesis';
   const heading=document.createElement('strong');
-  heading.textContent='ประเด็นสำคัญที่ควรตรวจสอบก่อน';
+  heading.textContent=msg.evidenceFollowup?'ผลที่ตรงกับคำถามต่อเนื่อง':'ประเด็นสำคัญที่ควรตรวจสอบก่อน';
   section.appendChild(heading);
   const answer=document.createElement('div');
   answer.className='wu-ai-report-answer';
@@ -431,7 +457,7 @@ function renderRawReport(bubble,msg){
   for(const citation of report.synthesis.refs){
    const match=/^B(\d+):(E[1-8])$/.exec(citation);
    if(!match)continue;
-   const item=report.items[Number(match[1])-1];
+   const item=byBatch(match[1]);
    const original=item?.sourceRefs.get(match[2]);
    if(!original)continue;
    links.appendChild(rawButton(idsFor(item,match[2]).length?'เปิดหลักฐาน · '+labelFor(item,match[2]):'หลักฐาน '+citation,()=>{
@@ -455,7 +481,7 @@ function renderRawReport(bubble,msg){
   const line=String(item.answer).split('\n')
    .map(text=>text.replace(/^[\s*•\-0-9.()]+/,'').replace(/\*\*/g,'').trim())
    .find(text=>text.length>=12&&!/^(?:ข้อจำกัด|หมายเหตุ|ผลตรวจ|ผลการวิเคราะห์|สรุปผล)$/i.test(text));
-  return line?[{index:i+1,text:display(line,item)}]:[];
+  return line?[{index:(item.batchIndex??i)+1,text:display(line,item)}]:[];
  }).slice(0,3);
  if(highlights.length&&!report.synthesis?.answer){
   const section=document.createElement('div');section.className='wu-ai-report-highlights';
@@ -478,7 +504,7 @@ function renderRawReport(bubble,msg){
   const section=document.createElement('details');
   section.className='wu-ai-report-batch';
   const summary=document.createElement('summary');
-  summary.textContent='ชุด '+(i+1)+' · '+item.count+' สาย · '+(item.mode==='agent'?'วิเคราะห์ด้วย AI ผ่าน API':'ตรวจในเครื่อง');
+  summary.textContent='ชุด '+((item.batchIndex??i)+1)+' · '+item.count+' สาย · '+(item.mode==='agent'?'วิเคราะห์ด้วย AI ผ่าน API':'ตรวจในเครื่อง');
   section.appendChild(summary);
   const body=document.createElement('div');body.className='wu-ai-report-batch-body';
   if(item.mode==='agent'){
@@ -513,6 +539,9 @@ function renderRawReport(bubble,msg){
   ?'การวิเคราะห์นี้ได้รับอนุญาตให้ส่งข้อมูลระบุตัวตนจริงแล้ว'
   :'API ใช้ข้อมูลที่ปกปิดตัวตน รหัสที่ AI ระบุจะถูกแปลงกลับจากหลักฐานในเบราว์เซอร์ รหัสในสายหลักฐานอาจมีหลายคน ไม่ได้แปลว่าทุกคนมีปัญหา';
  bubble.appendChild(footer);
+ if(msg.evidenceFollowup){
+  for(const child of [intro,stats,findings,allDetails,footer])child.remove?.();
+ }
 }
 function renderRawExtras(bubble,msg){
  if(msg.rawPreview){
@@ -594,14 +623,15 @@ function refresh(){
  const promptTitle=panel.querySelector('.wu-ai-suggestions > div');
  if(promptTitle)promptTitle.textContent=readyForData?'ตัวอย่างคำถาม':'เลือกห้องและไฟล์ข้อมูลก่อนใช้คำถามตัวอย่าง';
  panel.querySelectorAll('[data-prompt]').forEach(button=>{
+  button.title=readyForData?button.dataset.prompt:'โปรดเลือกห้องและไฟล์ข้อมูลก่อน';
   if(button.disabled===!readyForData)return;
   button.disabled=!readyForData;
   button.classList.toggle('opacity-50',!readyForData);
   button.classList.toggle('cursor-not-allowed',!readyForData);
-  button.title=readyForData?'':'โปรดเลือกห้องและไฟล์ข้อมูลก่อน';
  });
  if(byId('wu-ai-context').textContent!==title)byId('wu-ai-context').textContent=title;
  if(byId('wu-ai-detail').textContent!==detail)byId('wu-ai-detail').textContent=detail;
+ byId('wu-ai-context').title=title;status.title=status.textContent;
  if(next!==key){
   key=next;
   if(!chats.has(key))chats.set(key,window.WUAIHistory?.load(key)||welcome());
@@ -635,15 +665,125 @@ const quickTools=[
 ];
 panel.querySelectorAll('[data-prompt]').forEach((btn,i)=>btn.addEventListener('click',()=>{
  refresh();if(pending.size||btn.disabled)return;
- const c=context(),snapshot=window.WUAIData?.snapshot(c);
+ const c=context();
+ if(btn.dataset.rawAnalysis==='true'){
+  const history=chats.get(key);
+  const message=btn.dataset.prompt;
+  history.push({role:'user',text:message,privateSearch:!!c.room});
+  history.push(queueRaw(history,{kind:'raw_analysis',scope:'file',topic:'all',hiddenOnly:false},message,viewState()));
+  draw();refresh();return;
+ }
+ const snapshot=window.WUAIData?.snapshot(c);
  if(!snapshot)return;
  const tool=quickTools[i];if(!tool)return;
  const result=tool.kind==='audit'?window.WUAILite.auditNumbers(snapshot):window.WUAILite.execute(tool,snapshot);
  const history=chats.get(key);
  history.push({role:'user',text:btn.dataset.prompt,privateSearch:!!c.room});
- history.push({role:'assistant',text:'ผลตรวจจากเครื่องมือโดยตรง (ไม่ใช้ LLM)\n'+result.answer,privateSearch:!!c.room});
+ history.push({role:'assistant',text:result.answer,modelUsed:'ตรวจจากข้อมูลจริง',privateSearch:!!c.room});
  draw();refresh();
 }));
+function isGeneralZeroScore(message){
+ return !/เหล่านั้น|พวกนั้น|กลุ่มนั้น|รายการเดิม|หลักฐานเดิม|มาแทน|ทำแทน|ส่งแทน|เฉพาะ|ทีม|ลำดับ|หมวด/.test(message)
+ && /(?:ใคร|คน|นักศึกษา|รายการ|แถว|กี่|รายชื่อ|ตรวจ|ดู|แสดง)/.test(message)
+ && /(?:ยังไม่ได้คะแนน|ไม่ได้คะแนน|ไม่มีคะแนน|คะแนน(?:เป็น|เท่ากับ|\s*=)?\s*0)/.test(message)
+ && !/^(?:ไม่ต้อง|ห้าม|อย่า)/.test(message);
+}
+function zeroScoreFromTable(c,expected){
+ if(!c.room||(!c.combined&&!c.file))return null;
+ const result=applyView({kind:'search',query:'แถวใช้งานจริง คะแนน0',filter:'all'},expected);
+ const rows=window.WUAIData?.evidenceViewRows?.();
+ const actual=window.WUAIData?.currentView?.();
+ if(!actual||!actual.filtered||!Array.isArray(rows)||!result.startsWith('พบ ')&&!result.startsWith('ไม่พบรายการ'))return {role:'assistant',text:result,privateSearch:true};
+ const ids=[...new Set(rows.filter(r=>r.isIdValid&&!r.isFaded&&!r.isDuplicateInstance).map(r=>String(r['รหัสนักศึกษา']||'').trim()).filter(id=>/^\d{8}$/.test(id)))];
+ const scope=c.combined?'ทุกไฟล์ (คะแนนรวมต่อแถวที่แสดง)':'ไฟล์ที่เลือก';
+ const text=rows.length?'พบ '+rows.length+' แถวที่มีคะแนน 0 ใน'+scope+' · '+ids.length+' รหัสนักศึกษาที่ถูกต้องไม่ซ้ำ\nกรองตารางด้านขวาให้แล้ว'+(ids.length?'\nรหัสนักศึกษา: '+ids.slice(0,20).join(', ')+(ids.length>20?' และอีก '+(ids.length-20)+' คน (ดูทั้งหมดในตาราง)':''):''):'ไม่พบแถวใช้งานจริงที่มีคะแนน 0 ใน'+scope;
+ return {role:'assistant',text:text+'\nหมายเหตุ: คะแนน 0 อาจเกิดจากยังไม่ได้ตั้งค่าคะแนน ไม่ได้ยืนยันว่าขาดสิทธิ์ได้รับคะแนน',privateSearch:true,localOnly:true};
+}
+function openPriorRecords(report,refs,c,expected){
+ const threads=[],ids=new Set();
+ for(const [i,item] of report.items.entries()){
+  for(const ref of item.refs){
+   if(!refs.has('B'+((item.batchIndex??i)+1)+':'+ref))continue;
+   const source=item.sourceRefs?.get(ref);
+   if(!source)continue;
+   threads.push(source);
+   for(const id of item.threads?.find(t=>t.ref===ref)?.studentIds||[])if(/^\d{8}$/.test(id))ids.add(id);
+  }
+ }
+ if(!threads.length)return 'ยังไม่มีหลักฐานที่ตรงกับรายการที่อ้างถึง จึงไม่ได้เปลี่ยนตาราง';
+ if(!c.combined&&threads.every(t=>t.file===c.file&&/^\d+$/.test(String(t.thread)))){
+  const query='สายชุด:'+ [...new Set(threads.map(t=>String(t.thread)))].join(',');
+  if(query.length<=500){const result=applyView({kind:'search',query,filter:'all'},expected);return result+' · แสดงทั้งสายสนทนาที่อ้างถึง ไม่ใช่ข้อยืนยันว่าทุกคนมีปัญหา'}
+ }
+ if(ids.size){
+  const query='รหัสชุด:'+ [...ids].join(',');
+  if(query.length<=500){const result=applyView({kind:'search',query,filter:'all'},expected);return result+' · แสดงรหัสที่อยู่ในสายหลักฐาน อาจมีผู้เกี่ยวข้องหลายคน'}
+ }
+ if(threads.length===1&&typeof openFbPopup==='function'){openFbPopup(threads[0].file,threads[0].thread);return 'เปิดข้อความต้นฉบับของรายการที่อ้างถึงแล้ว'}
+ return 'มี '+threads.length+' สายหลักฐาน กรุณาเปิดจากปุ่มหลักฐานด้านล่าง (ยังไม่ได้กรองตาราง)';
+}
+function scoreFollowup(report,refs){
+ const selected=[];
+ if(typeof allFilesData==='undefined'||typeof fileScores==='undefined'||typeof getBonusScore!=='function')return null;
+ for(const [i,item] of report.items.entries()){
+  for(const ref of item.refs){
+   const full='B'+((item.batchIndex??i)+1)+':'+ref;
+   if(!refs.has(full))continue;
+   const source=item.sourceRefs?.get(ref);
+   if(!source)continue;
+   for(const row of allFilesData[source.file]||[]){
+    if(String(row['สายสนทนา'])!==String(source.thread)||row.isFaded||row.isDuplicateInstance||row._ignoreSameThreadSub||!row.isIdValid)continue;
+    const id=String(row['รหัสนักศึกษา']||'').trim();
+    if(!/^\d{8}$/.test(id))continue;
+    const settings=fileScores[source.file]||{};
+    let score;
+    try{score=row.manualScore!==undefined?Number(row.manualScore):Number(settings.custom?.[row['ประเภทงาน']]??settings.base??0)+Number(getBonusScore(row));}catch{continue}
+    if(Number.isFinite(score))selected.push({id,score,full,file:source.file});
+   }
+  }
+ }
+ const unique=new Map(selected.map(x=>[JSON.stringify([x.file,x.id,x.full,x.score]),x]));
+ const rows=[...unique.values()],zero=rows.filter(x=>x.score===0);
+ if(!rows.length)return {answer:'ยังไม่มีแถวที่เชื่อมกับหลักฐานเดิมและคำนวณคะแนนได้',refs:[]};
+ const ids=[...new Set(zero.map(x=>x.id))];
+ const lines=ids.map(id=>'- รหัส '+id+' · พบแถวที่มีคะแนน 0 '+[...new Set(zero.filter(x=>x.id===id).map(x=>'['+x.full+']'))].join(' '));
+ return {answer:'จากรายการในหลักฐานเดิม พบ '+ids.length+' รหัสที่มีอย่างน้อยหนึ่งแถวคะแนน 0 ณ ตอนนี้ (ไม่ใช่ข้อยืนยันว่าไม่ได้รับคะแนน เพราะอาจยังไม่ได้ตั้งค่าคะแนน)'+(lines.length?'\n'+lines.join('\n'):''),refs:[...new Set(zero.map(x=>x.full))]};
+}
+function followupFromReport(message,history,currentView,version){
+ const previous=[...history].reverse().find(m=>m.rawReport&&!m.evidenceFollowup);
+ if(!previous||!previous.rawVersion||previous.rawVersion!==version)return null;
+ if(previous.rawScope==='view'&&previous.expectedView!==currentView)return null;
+ const report=previous.rawReport;
+ const substitution=/มาแทน|ทำแทน|ส่งแทน|เปลี่ยนผู้เข้าร่วม|สลับคน/;
+ const missing=/ตกหล่น|ข้อมูลไม่ครบ|รหัสผิด|รหัสไม่ตรง|ชื่อผิด|ไม่ระบุรหัส/;
+ const isSub=substitution.test(message)&&/ใคร|คนไหน|รหัส|รายการ|เปิด|ดู|กี่|บ้าง/.test(message);
+ const isMissing=missing.test(message)&&/ใคร|คนไหน|รหัส|รายการ|เปิด|ดู|กี่|บ้าง/.test(message);
+ const isScore=/(?:เหล่านั้น|พวกนั้น|กลุ่มนั้น|รายการเดิม|หลักฐานเดิม)/.test(message)&&/(?:ไม่ได้คะแนน|คะแนน.*0|ไม่มีคะแนน)/.test(message);
+ const isOpen=/^(?:แล้ว)?\s*(?:เปิด|แสดง|ขอดู).*(?:เหล่านั้น|คนพวกนั้น|รายการดังกล่าว|หลักฐานเดิม|หลักฐานทั้งหมด)/.test(message);
+ if(!isSub&&!isMissing&&!isOpen&&!isScore)return null;
+ const last=[...history].reverse().find(m=>m.evidenceFollowup&&m.rawVersion===version);
+ if(isScore){
+  const refs=new Set(last?.rawReport?.synthesis?.refs||report.items.flatMap((item,i)=>item.refs.map(r=>'B'+((item.batchIndex??i)+1)+':'+r)));
+  const result=scoreFollowup(report,refs);
+  if(!result)return null;
+  return {role:'assistant',text:'',privateSearch:true,evidenceFollowup:true,rawVersion:version,evidenceRoom:previous.evidenceRoom,rawReport:{...report,synthesis:{...result,displayOnly:true},synthesisFailure:null}};
+ }
+ const selected=[];
+ const openingRefs=isOpen?new Set(last?last.rawReport?.synthesis?.refs||[]:report.synthesis?.refs||[]):null;
+ for(const [i,item] of report.items.entries()){
+  for(const line of String(item.answer||'').split('\n')){
+   if(!line.startsWith('- '))continue;
+   if(isSub&&!substitution.test(line)||isMissing&&!missing.test(line))continue;
+   const refs=[...new Set([...line.matchAll(/\[(E\d+)\]/g)].map(m=>m[1]))];
+   if(!refs.length||refs.some(r=>!item.refs.includes(r)))continue;
+   const full=refs.map(r=>'B'+((item.batchIndex??i)+1)+':'+r);
+   if(isOpen&&!full.some(r=>openingRefs.has(r)))continue;
+   selected.push({line:line.replace(/\[(E\d+)\]/g,(_,r)=>'[B'+((item.batchIndex??i)+1)+':'+r+']'),refs:full});
+  }
+ }
+ const answer=selected.length?'พบ '+selected.length+' ข้อค้นพบที่ตรงคำถาม (ไม่ใช่จำนวนคน)\n'+selected.map(x=>x.line).join('\n'):'ไม่พบข้อค้นพบที่ตรงคำถามจากผลวิเคราะห์เดิม'+(!report.complete?' (ข้อมูลยังตรวจไม่ครบ)':' ไม่ใช่การยืนยันว่าไม่มีปัญหา');
+ return {role:'assistant',text:'',privateSearch:true,evidenceFollowup:true,openRequested:isOpen,followupTopic:isSub?'substitutes':isMissing?'missings':last?.followupTopic||null,rawVersion:version,evidenceRoom:previous.evidenceRoom,rawScope:previous.rawScope,expectedView:previous.expectedView,rawReport:{...report,synthesis:{answer,refs:[...new Set(selected.flatMap(x=>x.refs))],displayOnly:true,totalFindings:selected.length,shown:selected.length},synthesisFailure:null}};
+}
 byId('wu-ai-form').addEventListener('submit',async e=>{
  e.preventDefault();const message=input.value.trim();if(!message)return;
  if(/(?<!\d)\d{7,16}(?!\d)|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(message)){const h=chats.get(key);h?.push({role:'assistant',text:'เพื่อความเป็นส่วนตัว กรุณาค้นหารหัสหรือข้อมูลส่วนบุคคลจากช่องค้นหาในตารางโดยตรง ไม่ส่งให้ AI'});draw();return;}
@@ -659,8 +799,23 @@ byId('wu-ai-form').addEventListener('submit',async e=>{
   input.value='';draw();return;
  }
  const requestKey=key, history=chats.get(key), c=context(), expectedView=viewState();
+ const zero=isGeneralZeroScore(message)?zeroScoreFromTable(c,expectedView):null;
+ if(zero){history.push({role:'user',text:message,privateSearch:true},zero);input.value='';draw();refresh();return}
+ const reuse=followupFromReport(message,history,expectedView,sourceVersion());
+ if(reuse){
+  if(reuse.openRequested){
+   const refs=new Set(reuse.rawReport.synthesis.refs);
+   if(refs.size)reuse.viewResult=openPriorRecords(reuse.rawReport,refs,c,expectedView);
+   else if(reuse.followupTopic){
+    const result=window.WUAIData?.openObservations(reuse.followupTopic);
+    if(result?.opened)reuse.viewResult='ผลวิเคราะห์เดิมไม่พบหลักฐานตรงคำถาม แต่ตัวตรวจสอบหน้าเว็บพบข้อสังเกต '+result.count+' รายการ จึงเปิดข้อสังเกตให้ตรวจแทน (ยังไม่ใช่ข้อยืนยัน)';
+    else reuse.viewResult='ไม่พบรายการจากผลวิเคราะห์เดิมที่สามารถเปิดได้';
+   }else reuse.viewResult='ไม่พบรายการจากผลวิเคราะห์เดิมที่สามารถเปิดได้';
+  }
+  history.push({role:'user',text:message,privateSearch:true},reuse);input.value='';draw();refresh();return
+ }
  const snapshot=window.WUAIData?.snapshot(c)??null;
- const prior=history.slice(1).filter(m=>!m.transient&&!m.failed&&!m.rawPreview&&!m.rawReport).map(m=>({role:m.role,content:[m.text,m.viewResult].filter(Boolean).join('\n').trim().slice(0,4000)})).filter(m=>m.content).slice(-8);
+ const prior=history.slice(1).filter(m=>!m.transient&&!m.failed&&!m.rawPreview&&!m.rawReport&&!m.evidenceFollowup&&!m.localOnly).map(m=>({role:m.role,content:[m.text,m.viewResult].filter(Boolean).join('\n').trim().slice(0,4000)})).filter(m=>m.content).slice(-8);
  history.push({role:'user',text:message,privateSearch:!!c.room});input.value='';draw();
  const controller=new AbortController();pending.set(requestKey,controller);refresh();
  const waiting={role:'assistant',text:'กำลังเลือกเครื่องมือจากคำถาม...',transient:true};history.push(waiting);draw();
@@ -669,15 +824,14 @@ byId('wu-ai-form').addEventListener('submit',async e=>{
   const data=await window.WUAIAgent.run(message,snapshot,prior,{signal:controller.signal,progress:modelProgress,onToken:text=>{waiting.text=text;if(opened&&key===requestKey&&Date.now()-lastPaint>150){lastPaint=Date.now();draw()}}});
   if(chats.get(requestKey)!==history)return;
   history.splice(history.indexOf(waiting),1);
-  const modelInfo=(data.model_used||'WU AI')+'\n';
-  if(controller.signal.aborted)throw new DOMException('ยกเลิก','AbortError');
+   if(controller.signal.aborted)throw new DOMException('ยกเลิก','AbortError');
   if(viewState()!==expectedView)throw Error('มุมมองเปลี่ยนระหว่างประมวลผล กรุณาสั่งใหม่');
   if(data.action?.kind==='raw_analysis'){
    history.push(opened&&key===requestKey?queueRaw(history,data.action,message,expectedView):{role:'assistant',text:'ยังไม่ได้เตรียมต้นฉบับ เพราะไม่ได้เปิดแชตเดิมอยู่'});
    return;
   }
   const viewResult=data.action?(opened&&key===requestKey?applyView(data.action,expectedView):'ยังไม่ได้ปรับตาราง เพราะไม่ได้เปิดแชตเดิมอยู่'):null;
-  history.push({role:'assistant',text:modelInfo+(data.answer||viewResult||'ไม่ได้รับข้อความตอบกลับ'),viewResult:data.answer?viewResult:null,privateSearch:!!c.room});
+  history.push({role:'assistant',text:(data.answer||viewResult||'ไม่ได้รับข้อความตอบกลับ'),modelUsed:data.model_used,viewResult:data.answer?viewResult:null,privateSearch:!!c.room});
  }catch(err){
   if(chats.get(requestKey)!==history)return;
   const i=history.indexOf(waiting);if(i>=0)history.splice(i,1);

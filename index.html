@@ -4,12 +4,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Facebook Comment Clean & Export</title>
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="./asset/vendor/supabase.js"></script>
     <script src="./supabase/config.js"></script>
     <script src="./supabase/legacy-adapter.js"></script>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
+    <script src="./asset/vendor/tailwind.js"></script>
+    <script src="./asset/vendor/xlsx.js"></script>
+    <link crossorigin="anonymous" href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
     <script>
         tailwind.config = { darkMode: 'class' }
     </script>
@@ -23,7 +23,6 @@
         .dark .custom-scrollbar:hover::-webkit-scrollbar-thumb { background-color: rgba(255, 255, 255, 0.2); }
         
         /* --- ตั้งค่าหน้ากระดาษพิมพ์ A4 --- */
-        @import url('https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap');
 
         /* ซ่อน Print Container ตอนใช้งานเว็บปกติ */
         #printContainer { display: none; }
@@ -240,8 +239,8 @@
             border-left: 3px solid #e11d48 !important;
         }
     </style>
-    <script src="./ai/search.js?v=eee0dfe0381b"></script>
-    <link rel="stylesheet" href="./ai/sidebar.css?v=23b97acfa85a">
+    <script src="./ai/search.js?v=390c34e0ebfc"></script>
+    <link rel="stylesheet" href="./ai/sidebar.css?v=7e3fc10cc2e7">
 </head>
 <body class="bg-slate-50 dark:bg-[#0c111f] h-screen overflow-hidden font-sans text-slate-800 dark:text-slate-200 transition-colors duration-200 flex relative">
     
@@ -6153,11 +6152,12 @@ function updateWorkModeUI() {
         }
 
         </script>
-    <script src="./ai/data.js?v=4d9e0557ae4a"></script>
-    <script src="./ai/raw.js?v=f2ade02ef69a"></script>
+    <script src="./ai/data.js?v=0a8c87f1b322"></script>
+    <script src="./ai/raw.js?v=dc3f196d268f"></script>
     <script src="./ai/history.js?v=e8370e15a08c"></script>
-    <script src="./ai/lite.js?v=406e169cbca5"></script>
-    <script src="./ai/device.js?v=0cd9219f3d65"></script>
-    <script src="./ai/sidebar.js?v=6d080e684295"></script>
+    <script src="./ai/lite.js?v=409eaf00aa71"></script>
+    <script src="./ai/device.js?v=c1c0a47bb6df"></script>
+    <script src="./ai/agent.js?v=437241dc6037"></script>
+    <script src="./ai/sidebar.js?v=e065d9e1b732"></script>
 </body>
 </html>

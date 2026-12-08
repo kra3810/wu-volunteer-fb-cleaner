@@ -9,13 +9,30 @@
 #wu-ai-panel{display:none;flex:1;min-height:0;min-width:0;position:relative;flex-direction:column;font-size:14px;line-height:1.65}
 #mainSidebar.wu-ai-active>#wu-ai-panel{display:flex;animation:wu-ai-enter .28s ease-out both}
 #wu-ai-panel button:focus-visible,#wu-ai-resize:focus-visible{outline:2px solid #818cf8;outline-offset:2px}
-.wu-ai-header{padding:20px 18px 16px;flex:none}
-.wu-ai-context{overflow-wrap:anywhere}
+.wu-ai-header{padding:10px 13px 9px;flex:none}
+.wu-ai-header .wu-ai-brand-icon{width:26px;height:26px;border-radius:9px}
+.wu-ai-header .wu-ai-brand-icon svg{width:16px;height:16px}
+.wu-ai-header .wu-ai-heading{font-size:17px;line-height:1.25}
+.wu-ai-header #wu-ai-back{padding:4px 6px}
+.wu-ai-status-row{display:flex;align-items:center;gap:6px;min-height:20px;margin:3px 0 5px}
+#wu-ai-status{min-width:0;flex:1;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wu-ai-status-controls{display:flex;align-items:center;gap:4px;flex:none}
+.wu-ai-status-controls .wu-ai-raw-button{padding:2px 5px;font-size:10px;line-height:1.4;white-space:nowrap}
+.wu-ai-context{border-radius:9px;min-width:0;overflow-wrap:anywhere}
+.wu-ai-context-summary{display:flex;align-items:center;gap:6px;padding:5px 8px;cursor:pointer;list-style:none}
+.wu-ai-context-summary::-webkit-details-marker{display:none}
+.wu-ai-context-summary:focus-visible{outline:2px solid #818cf8;outline-offset:-2px;border-radius:9px}
+#wu-ai-context{display:block;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.5}
+.wu-ai-context[open] #wu-ai-context{white-space:normal;overflow-wrap:anywhere}
+.wu-ai-context[open] .wu-ai-context-chevron{transform:rotate(180deg)}
+.wu-ai-context-extra{padding:0 8px 7px 30px;line-height:1.45}
+.wu-ai-context-extra #wu-ai-detail{overflow-wrap:anywhere}
 #wu-ai-chat{flex:1;min-height:0;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:12px;overscroll-behavior:contain}
 .wu-ai-message{padding:12px 14px;border-radius:16px;max-width:95%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;flex-shrink:0}
 .wu-ai-message.assistant{align-self:flex-start;border-top-left-radius:5px}
 .wu-ai-message.user{align-self:flex-end;border-top-right-radius:5px}
-.wu-ai-suggestions{flex:none;display:flex;flex-wrap:wrap;gap:6px;padding:0 18px 14px}
+.wu-ai-suggestions{flex:none;display:flex;flex-wrap:wrap;gap:5px;padding:0 13px 9px}
+.wu-ai-suggestions .wu-ai-prompt{padding:5px 8px;line-height:1.4}
 .wu-ai-footer{flex:none;padding:12px 18px}
 #wu-ai-input{flex:1;min-width:0;resize:vertical;max-height:100px;min-height:40px;padding:9px;font:inherit}
 #wu-ai-resize{position:absolute;right:-4px;top:0;bottom:0;width:8px;cursor:col-resize;touch-action:none;z-index:1}
@@ -31,10 +48,12 @@ body.wu-ai-resizing{cursor:col-resize;user-select:none}
  body.wu-ai-docked>button[onclick="toggleTheme()"]{top:calc(var(--wu-ai-height,46dvh) + 10px)}
  #wu-ai-resize{left:0;right:0;bottom:-4px;top:auto;height:8px;width:auto;cursor:row-resize}
  body.wu-ai-resizing{cursor:row-resize}
- .wu-ai-header{padding:9px 13px 7px}
- .wu-ai-context{margin-top:5px;padding:5px 8px}
+ .wu-ai-header{padding:6px 12px 5px}
+ .wu-ai-context-summary{padding:3px 7px}
  #wu-ai-chat{padding:8px 12px}
- .wu-ai-suggestions{display:none}
+ .wu-ai-suggestions{flex-wrap:nowrap;overflow-x:auto;gap:5px;padding:3px 12px 5px}
+ .wu-ai-suggestions>div{display:none}
+ .wu-ai-suggestions .wu-ai-prompt{flex:none;white-space:nowrap}
  .wu-ai-footer{padding:6px 12px}
  #wu-ai-input{min-height:36px;font-size:16px;padding:7px}
  .wu-ai-send{padding:8px 12px}

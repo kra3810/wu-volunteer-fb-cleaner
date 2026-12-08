@@ -5,7 +5,7 @@ let controller=null,ready=false,lastModel='',models=[],identifiedAllowed=false;
 async function call(path,body,signal){
  const response=await fetch('/api/runtime-'+path,{method:body?'POST':'GET',credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,signal,cache:'no-store'});
  let result;try{result=await response.json()}catch{throw Error('เซิร์ฟเวอร์ AI ไม่ตอบกลับเป็นข้อมูลที่ถูกต้อง')}
- if(!response.ok)throw Error(typeof result.detail==='string'?result.detail:'เซิร์ฟเวอร์ AI ไม่พร้อม (HTTP '+response.status+')');
+ if(!response.ok){const error=Error(typeof result.detail==='string'?result.detail:'เซิร์ฟเวอร์ AI ไม่พร้อม (HTTP '+response.status+')');error.status=response.status;error.reasons=Array.isArray(result.reasons)?result.reasons:[];throw error;}
  return result;
 }
 async function prepare(progress){

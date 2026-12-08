@@ -18,6 +18,19 @@ function fieldValue(row,field){
 function compile(query,phase='all'){
  let left=str(query);
  const checks=[];
+ // Local-only set filters, used when a user asks to open several cited records.
+ left=left.replace(/(?:รหัสชุด|สายชุด):([0-9,]+)/g,(token,values)=>{
+  if(phase!=='totals'){
+   const field=token.startsWith('รหัสชุด:')?'รหัสนักศึกษา':'สายสนทนา';
+   const allowed=new Set(values.split(',').filter(Boolean));
+   checks.push(row=>allowed.has(str(row[field])));
+  }
+  return ' ';
+ });
+ left=left.replace(/(?:แถวใช้งานจริง)(?=\s|$)/g,()=>{
+  if(phase!=='totals')checks.push(row=>!row.isFaded&&!row.isDuplicateInstance&&!row._ignoreSameThreadSub);
+  return ' ';
+ });
  // Quoted or unquoted field-scoped text; removed before numeric parsing.
  left=left.replace(/(นามสกุล|ชื่อ|รหัส|ข้อความ|ไฟล์|ประเภท):(?:"([^"]+)"|([^\s"]+))/g,(_,field,q,u)=>{
   const value=str(q??u);if(phase!=='totals')checks.push(row=>field==='รหัส'?str(row[textNames[field]])===value:str(row[textNames[field]]).includes(value));return ' ';
