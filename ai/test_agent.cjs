@@ -194,3 +194,24 @@ test('unresolved broad audit explicitly discloses omitted change instead of fabr
  const r=await a.analyzeRaw({topic:'all',question:'ตรวจสอบปัญหาทั้งหมด',threads},{});
  assert.equal(calls.length,2);assert.equal(r.refs.length,0);assert.match(r.answer,/ไม่ควรสรุปว่าตรวจประเด็นเหล่านี้ครบแล้ว/);
 });
+
+test('routine acknowledgement without a table row is a limitation, not an established anomaly',async()=>{
+ const threads=[
+  {ref:'E7',comments:[{text:'ส่งใบงานเรียบร้อยแล้ว'}],rows:[],total_comments:1,total_rows:0,unmatched_id_candidates:[]},
+  {ref:'E8',comments:[{text:'ขอแก้ประเภทกิจกรรมเป็นกตัญญู'}],rows:[{category:'ใจอาสา'}]},
+  {ref:'E9',comments:[{text:'ส่งใบงานแล้ว แต่ชื่อไม่ขึ้น'}],rows:[],total_rows:0}
+ ];
+ const report=JSON.stringify({findings:threads.map(t=>({title:'ตรวจข้อมูล',detail:'ควรตรวจสอบข้อมูลที่บันทึก',evidence:[{ref:t.ref,quote:t.comments[0].text}]})),limitations:[]});
+ const {a}=setup([report]);
+ const r=await a.analyzeRaw({topic:'all',question:'วิเคราะห์ข้อความต้นฉบับว่ามีปัญหาอะไรบ้าง',threads},{});
+ assert.deepEqual(Array.from(r.refs),['E8','E9']);
+ assert.match(r.answer,/E7 มีเพียงข้อความยืนยันส่งงาน/);
+ assert.doesNotMatch(r.answer,/\[E7\]/);
+});
+test('routine acknowledgement is retained for a submission question and not mistaken for an anomaly',async()=>{
+ const threads=[{ref:'E7',comments:[{text:'ส่งใบงานเรียบร้อยแล้วครับ'}],rows:[],total_comments:1,total_rows:0}];
+ const report=JSON.stringify({findings:[{title:'ส่งงาน',detail:'มีข้อความยืนยันการส่งงาน',evidence:[{ref:'E7',quote:threads[0].comments[0].text}]}],limitations:[]});
+ const {a}=setup([report]);
+ const r=await a.analyzeRaw({topic:'all',question:'มีใครยืนยันส่งใบงานบ้าง',threads},{});
+ assert.deepEqual(Array.from(r.refs),['E7']);
+});
