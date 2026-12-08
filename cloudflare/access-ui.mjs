@@ -38,42 +38,44 @@ export async function sessionCookie(env,remember,now=Date.now()){
  return COOKIE+'='+payload+'.'+hex(await signature(env,payload))+'; Path=/; Secure; HttpOnly; SameSite=Lax'+(remember?'; Max-Age='+age:'');
 }
 const clearCookie=COOKIE+'=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0';
-const headers={ 'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"};
-function page({next='/',message='',status=200,logout=false,remember=true}={}){
+const headers={ 'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'same-origin'};
+function page({next='/',message='',status=200,logout=false,remember=true,documentHtml=''}={}){
+ const nonce=hex(crypto.getRandomValues(new Uint8Array(16)));
+ const csp="default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'";
  const html=`<!doctype html>
 <html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Facebook Comment Clean &amp; Export</title>
 <style>
-:root{color-scheme:light;--bg:#e2e8f0;--card:#fff;--text:#334155;--muted:#64748b;--line:#cbd5e1;--field:#f8fafc;--accent:#4f46e5;--tint:#eef2ff;--err:#b91c1c;--errbg:#fef2f2}
-@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f172a;--card:#1e293b;--text:#f8fafc;--muted:#94a3b8;--line:#475569;--field:#0f172a;--accent:#818cf8;--tint:#312e81;--err:#fca5a5;--errbg:#450a0a}}
-*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;font:16px/1.55 Sarabun,"Noto Sans Thai",system-ui,sans-serif;color:var(--text);background:radial-gradient(ellipse at 50% 10%,var(--tint),transparent 62%),var(--bg)}
-
-/* Inert visual shell: no private records, data client or executable app assets. */
-.shell{position:fixed;inset:0;display:flex;background:var(--field);pointer-events:none;user-select:none}
-.shell-side{width:260px;flex:none;background:var(--card);border-right:1px solid var(--line);padding:24px 20px}
-.shell-brand{display:flex;gap:12px;align-items:center;margin-bottom:32px;color:var(--text);font-weight:700;font-size:17px}
-.shell-logo{width:42px;height:42px;border-radius:14px;background:#4f46e5;color:white;display:grid;place-items:center;font-weight:700}
-.shell-nav{height:44px;border-radius:12px;background:var(--field);margin:12px 0;padding:12px;font-size:13px;color:var(--muted)}
-.shell-content{flex:1;min-width:0;padding:28px}.shell-top{height:58px;background:var(--card);border:1px solid var(--line);border-radius:14px;margin-bottom:24px;display:flex;align-items:center;padding:0 20px;font-weight:700}
-.shell-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:20px}.shell-stat{height:94px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
-.shell-line{height:12px;background:var(--line);border-radius:8px;width:62%;margin:8px 0}.shell-line.short{width:35%}.shell-table{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px}.shell-row{height:46px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:18px}.shell-row .shell-line{width:22%}
-@media(max-width:700px){.shell-side{display:none}.shell-content{padding:16px}.shell-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.shell-stat:last-child{display:none}}
-.overlay{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:24px;background:rgba(15,23,42,.40);backdrop-filter:blur(4px);overflow:auto}
-
-.card{width:min(100%,390px);border-radius:16px;background:var(--card);padding:26px 26px 24px;box-shadow:0 25px 70px rgba(15,23,42,.24);border:1px solid var(--line);animation:appear .24s ease-out}
-@keyframes appear{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
-.lock{display:grid;place-items:center;width:58px;height:58px;border-radius:19px;background:var(--tint);color:var(--accent);margin:0 auto 16px}
-h1{font-size:23px;margin:0;text-align:center;line-height:1.4}p{margin:8px 0;color:var(--muted);font-size:14px}.sub{text-align:center;margin-bottom:24px}
-label.field{display:block;font-size:14px;font-weight:600;margin-bottom:7px}.input{display:flex;align-items:center;position:relative}
-input[type=password],input[type=text]{font:inherit;width:100%;min-width:0;background:var(--field);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:13px 55px 13px 14px;letter-spacing:3px;outline:none}
-input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--tint)}.reveal{position:absolute;right:6px;background:none;border:0;color:var(--muted);font:inherit;font-size:13px;padding:8px;cursor:pointer}
-.hint{margin:9px 0 19px;font-size:13px}.remember{display:flex;align-items:center;gap:9px;font-size:13px;margin:0 0 18px;cursor:pointer}input[type=checkbox]{accent-color:#4f46e5;width:17px;height:17px;margin:0;flex-shrink:0}
-.primary{width:100%;border:0;border-radius:12px;padding:13px;font:inherit;font-weight:700;color:white;background:#4f46e5;cursor:pointer;transition:background .15s}.primary:hover{background:#4338ca}.primary:disabled{opacity:.7;cursor:wait}.primary:focus-visible,.reveal:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
-.error{font-size:13px;padding:10px 12px;background:var(--errbg);color:var(--err);border-radius:10px;margin:0 0 14px}.foot{text-align:center;font-size:12px;margin:17px 0 0;color:var(--muted)}a{color:var(--accent)}@media(prefers-reduced-motion:reduce){.card{animation:none}}
-</style></head><body><div class="shell" inert aria-hidden="true"><aside class="shell-side"><div class="shell-brand"><span class="shell-logo">WU</span><span>ระบบคีย์คะแนน</span></div><div class="shell-nav">หน้าหลัก</div><div class="shell-nav">จัดการข้อมูล</div><div class="shell-nav">ตรวจสอบข้อมูล</div><div class="shell-nav">ผู้ช่วย AI</div></aside><div class="shell-content"><div class="shell-top">Facebook Comment Clean &amp; Export</div><div class="shell-stats"><div class="shell-stat"><div class="shell-line"></div><div class="shell-line short"></div></div><div class="shell-stat"><div class="shell-line"></div><div class="shell-line short"></div></div><div class="shell-stat"><div class="shell-line"></div><div class="shell-line short"></div></div></div><div class="shell-table">${Array.from({length:8},()=>'<div class="shell-row"><span class="shell-line"></span><span class="shell-line"></span><span class="shell-line"></span></div>').join('')}</div></div></div><main class="overlay"><section class="card" role="dialog" aria-modal="true" aria-labelledby="title" aria-describedby="login-subtitle"><div class="lock" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></div>
+#wu-access-modal{--card:#fff;--text:#334155;--muted:#64748b;--line:#cbd5e1;--field:#f8fafc;--accent:#4f46e5;--tint:#eef2ff;--err:#b91c1c;--errbg:#fef2f2;position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;padding:24px;background:rgba(15,23,42,.40);backdrop-filter:blur(4px);overflow:auto;color:var(--text);font:16px/1.55 Sarabun,"Noto Sans Thai",system-ui,sans-serif;box-sizing:border-box}
+.dark #wu-access-modal{--card:#1e293b;--text:#f8fafc;--muted:#94a3b8;--line:#475569;--field:#0f172a;--accent:#818cf8;--tint:#312e81;--err:#fca5a5;--errbg:#450a0a}
+#wu-access-modal *{box-sizing:border-box}
+#wu-access-modal .card{width:min(100%,384px);border-radius:16px;background:var(--card);padding:24px;box-shadow:0 25px 50px -12px rgba(15,23,42,.35);animation:wu-access-appear .24s ease-out}
+@keyframes wu-access-appear{from{opacity:0;transform:translateY(5px) scale(.96)}to{opacity:1;transform:none}}
+#wu-access-modal .lock{display:grid;place-items:center;width:52px;height:52px;border-radius:16px;background:var(--tint);color:var(--accent);margin:0 auto 14px}
+#wu-access-modal h1{font-size:21px;font-weight:700;margin:0;text-align:center;line-height:1.4}
+#wu-access-modal p{margin:8px 0;color:var(--muted);font-size:14px}
+#wu-access-modal .sub{text-align:center;margin-bottom:20px}
+#wu-access-modal label.field{display:block;font-size:14px;font-weight:600;margin-bottom:7px}
+#wu-access-modal .input{display:flex;align-items:center;position:relative}
+#wu-access-modal input[type=password],#wu-access-modal input[type=text]{font:inherit;width:100%;min-width:0;background:var(--field);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px 55px 12px 14px;letter-spacing:3px;outline:none}
+#wu-access-modal input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--tint)}
+#wu-access-modal .reveal{position:absolute;right:6px;background:none;border:0;color:var(--muted);font:inherit;font-size:13px;padding:8px;cursor:pointer}
+#wu-access-modal .hint{margin:9px 0 18px;font-size:13px}
+#wu-access-modal .remember{display:flex;align-items:center;gap:9px;font-size:13px;margin:0 0 18px;cursor:pointer}
+#wu-access-modal input[type=checkbox]{accent-color:#4f46e5;width:17px;height:17px;margin:0;flex-shrink:0}
+#wu-access-modal .primary{width:100%;border:0;border-radius:12px;padding:12px;font:inherit;font-weight:700;color:white;background:#4f46e5;cursor:pointer;transition:background .15s}
+#wu-access-modal .primary:hover{background:#4338ca}
+#wu-access-modal .primary:disabled{opacity:.7;cursor:wait}
+#wu-access-modal .primary:focus-visible,#wu-access-modal .reveal:focus-visible,#wu-access-modal a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+#wu-access-modal .error{font-size:13px;padding:10px 12px;background:var(--errbg);color:var(--err);border-radius:10px;margin:0 0 14px}
+#wu-access-modal .error[hidden]{display:none!important}
+#wu-access-modal .foot{text-align:center;font-size:12px;margin:15px 0 0;color:var(--muted)}
+#wu-access-modal a{color:var(--accent)}
+@media(prefers-reduced-motion:reduce){#wu-access-modal .card{animation:none}}
+</style></head><body><main id="wu-access-modal" class="overlay"><section class="card" role="dialog" aria-modal="true" aria-labelledby="title" aria-describedby="login-subtitle"><div class="lock" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></div>
 <h1 id="title">${logout?'ออกจากระบบ':'เข้าสู่ระบบคีย์คะแนน'}</h1><p class="sub" id="login-subtitle">${logout?'ลบการจดจำการเข้าสู่ระบบบนเบราว์เซอร์นี้':'กรอกรหัสผ่านเพื่อเข้าใช้งานเว็บไซต์'}</p>
 <div class="error" id="login-error" role="alert" aria-live="polite" ${message?'':'hidden'}>${escapeHTML(message)}</div>
 ${logout?`<form method="post" action="/auth/logout"><button class="primary">ออกจากระบบ</button></form><p class="foot"><a href="/">กลับหน้าเว็บ</a></p>`:`<form method="post" action="/auth/login" id="login-form"><input type="hidden" name="next" value="${escapeHTML(next)}"><label class="field" for="pin">รหัสผ่าน</label><div class="input"><input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="128" required autofocus aria-describedby="hint" placeholder="••••••••"><button type="button" class="reveal" id="reveal" aria-label="แสดงรหัสผ่าน" aria-pressed="false">แสดง</button></div><p class="hint" id="hint">คำใบ้: รหัสคอมคีย์คะแนน</p><label class="remember"><input type="checkbox" name="remember" value="1" ${remember?'checked':''}>จดจำการเข้าสู่ระบบบนเครื่องนี้</label><button class="primary" id="submit">เข้าสู่ระบบ</button></form><p class="foot">จดจำได้นาน 30 วัน · ไม่ต้องกรอกใหม่เมื่อรีเฟรช</p><p class="foot">บันทึกผลการเข้าสู่ระบบ เวลา และประเภทอุปกรณ์เพื่อความปลอดภัย</p>`}
-</section></main><script>
+</section></main><script nonce="${nonce}">
 (function(){
  const form=document.getElementById('login-form'),pin=document.getElementById('pin'),reveal=document.getElementById('reveal');
  if(!form||!pin||!reveal)return;
@@ -99,11 +101,32 @@ ${logout?`<form method="post" action="/auth/logout"><button class="primary">อ�
  });
 })();
 </script></body></html>`;
- return new Response(status===503?html.replace('</section>','<p class="foot"><a href="/auth/legacy">ใช้การเข้าสู่ระบบเดิม</a></p></section>'):html,{status,headers});
+ let output=status===503?html.replace('</section>','<p class="foot"><a href="/auth/legacy">ใช้การเข้าสู่ระบบเดิม</a></p></section>'):html;
+ if(documentHtml&&!logout){
+  // Use the actual application's markup and styles, not a second UI.
+  // No app scripts or inline event handlers execute until the verified
+  // cookie allows the browser to load the original unmodified page.
+  const app=documentHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi,'');
+  const css=output.match(/<style>[\s\S]*?<\/style>/i)?.[0]||'';
+  const modal=output.slice(output.indexOf('<main id="wu-access-modal"'),output.lastIndexOf('</body>'));
+  if(/<\/head>/i.test(app)&&/<body\b[^>]*>/i.test(app)&&/<\/body>/i.test(app)){
+   const styleScripts='<script nonce="'+nonce+'" src="/asset/vendor/tailwind.js"></script><script nonce="'+nonce+'">tailwind.config={darkMode:"class"};if(matchMedia("(prefers-color-scheme: dark)").matches)document.documentElement.classList.add("dark");</script>';
+   output=app.replace(/<\/head>/i,()=>css+styleScripts+'</head>')
+    .replace(/<body\b[^>]*>/i,tag=>tag+'<div id="wu-locked-app" inert aria-hidden="true" style="display:contents">')
+    .replace(/<\/body>/i,()=>'</div>'+modal+'</body>');
+  }
+ }
+ return new Response(output,{status,headers:{...headers,'Content-Security-Policy':csp}});
 }
-export function loginScreen(request){
- const u=new URL(request.url);
- return page({next:safeNext(u.pathname+u.search,u.origin)});
+export async function loginScreen(request,env){
+ const u=new URL(request.url),next=safeNext(u.pathname+u.search,u.origin);
+ let documentHtml='';
+ try{
+  const path=u.pathname==='/benchmark.html'?'/benchmark.html':'/index.html';
+  const r=await env.ASSETS.fetch(new Request(u.origin+path));
+  if(r.ok)documentHtml=await r.text();
+ }catch{}
+ return page({next,documentHtml});
 }
 export async function handleAccess(request,env,readBody,fetcher=fetch){
  const url=new URL(request.url);

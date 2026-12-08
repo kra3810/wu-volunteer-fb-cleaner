@@ -63,3 +63,5 @@ A shared PIN is not an individual identity system. Existing Supabase data
 permissions are unchanged; the Worker gate does not replace database RLS.
 
 If database verification is unavailable, /auth/legacy requires the original strong Basic credentials and grants a browser-session cookie only. Legacy fallback does not use or log a PIN attempt.
+
+Before login, the Worker overlays the access dialog onto the original application HTML and excludes its executable application scripts. The locked markup is inert; only Tailwind presentation JS, sidebar CSS, and the nonce-authorized modal controller can load. After authorization, the unmodified original application is served. No simulated sidebar or table is maintained.

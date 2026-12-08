@@ -88,6 +88,13 @@ export async function handle(request,env,verify=authorized,fetcher=(...args)=>fe
   return new Response(null,{status:303,headers:{Location:"/","Set-Cookie":await sessionCookie(env,false),"Cache-Control":"no-store"}});
  }
  if(authMode(env)==="pin"&&url.pathname.startsWith("/auth/"))return handleAccess(request,env,boundedBody,fetcher);
+ // These two assets are presentation-only; protected app scripts and
+ // database configuration still require a verified session.
+ if(authMode(env)==="pin"&&request.method==="GET"&&["/asset/vendor/tailwind.js","/ai/sidebar.css"].includes(url.pathname)){
+  const asset=await env.ASSETS.fetch(new Request(url.toString()));
+  const h=new Headers(asset.headers);h.set("X-Content-Type-Options","nosniff");h.set("Cache-Control","public, max-age=3600");
+  return new Response(asset.body,{status:asset.status,headers:h});
+ }
  if(!await verify(request,env)){
   if(authMode(env)!=="pin")return challenge();
   if(runtimePaths.has(url.pathname)){
@@ -96,7 +103,7 @@ export async function handle(request,env,verify=authorized,fetcher=(...args)=>fe
    return json({detail:"กรุณาเข้าสู่ระบบใหม่",code:"AUTH_REQUIRED"},401);
   }
   const documentRequest=request.method==="GET"&&(url.pathname==="/"||url.pathname.endsWith(".html")||request.headers.get("Sec-Fetch-Dest")==="document"||request.headers.get("Accept")?.includes("text/html"));
-  return documentRequest?loginScreen(request):json({detail:"Authentication required"},401);
+  return documentRequest?loginScreen(request,env):json({detail:"Authentication required"},401);
  }
  if(runtimePaths.has(url.pathname))return forwardRuntime(request,env,url,fetcher);
  if(!['GET','HEAD'].includes(request.method))return new Response("Method not allowed",{status:405});

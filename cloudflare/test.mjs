@@ -318,3 +318,26 @@ test('legacy fallback never grants unauthenticated access and accepts only prior
  assert.equal(old.status,303);assert.doesNotMatch(old.headers.get('Set-Cookie'),/Max-Age/);
  assert.equal(await sessionAuthorized(new Request(site,{headers:{Cookie:old.headers.get('Set-Cookie').split(';')[0]}}),dbEnv),true);
 });
+
+test('locked homepage uses the actual index markup with an overlaid modal',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const source=await readFile(new URL('../index.html',import.meta.url),'utf8');
+ const presentationEnv={...dbEnv,ASSETS:{fetch:async req=>{
+  assert.equal(new URL(req.url).pathname,'/index.html');
+  return new Response(source,{headers:{'Content-Type':'text/html'}});
+ }}};
+ const response=await handle(new Request(site+'/'),presentationEnv);
+ const html=await response.text();
+ assert.equal(response.status,200);
+ assert.ok(html.includes('id="mainSidebar"'));
+ assert.ok(html.includes('id="fullScreenLoader"'));
+ assert.ok(html.includes('id="wu-locked-app" inert'));
+ assert.ok(html.includes('id="wu-access-modal"'));
+ assert.ok(!html.includes('class="shell-side"'));
+ assert.ok(!html.includes('src="./supabase/config.js"'));
+ assert.ok(!html.includes('src="./ai/sidebar.js'));
+ const scripts=html.match(/<script[^>]*>/gi)||[];
+ assert.equal(scripts.length,3);
+ assert.ok(scripts.every(tag=>tag.includes('nonce=')));
+ assert.ok(response.headers.get('Content-Security-Policy').includes("script-src 'nonce-"));
+});
