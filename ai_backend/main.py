@@ -21,12 +21,13 @@ from .synthesis import SynthesisRequest, synthesize_raw
 
 ROOT = Path(__file__).resolve().parents[1]
 from contextlib import asynccontextmanager
-from .api_runtime import router as runtime_router, startup as runtime_startup
+from .api_runtime import router as runtime_router, startup as runtime_startup, wait_for_initial_ready, certification_status
 
 @asynccontextmanager
 async def lifespan(app):
     task = asyncio.create_task(runtime_startup())
     try:
+        await wait_for_initial_ready(task)
         yield
     finally:
         task.cancel()
@@ -254,7 +255,7 @@ class ChatRequest(Strict):
 
 @app.get("/api/health")
 async def health():
-    return {"ok":True,"mode":"agent" if available_providers() else "local","providers":available_providers()}
+    return {"ok":True,"mode":"agent" if available_providers() else "local","providers":available_providers(),"runtime_ready":any(x["available"] for x in certification_status().values())}
 
 @app.post("/api/chat")
 async def chat(payload: ChatRequest, request: Request):

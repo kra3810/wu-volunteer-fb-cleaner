@@ -141,3 +141,65 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(call.await_count,2)
             self.assertEqual(call.await_args.args[3],"synthetic question")
             self.assertIn('"kind":"search"',call.await_args.args[2])
+
+    def test_cooldown_status_and_request_rejection_have_consistent_reasons(self):
+        a=runtime.Target("gemini","gemini-3.5-flash-lite","fake")
+        b=runtime.Target("gemini","gemini-3.1-flash-lite","fake")
+        payload=runtime.Generate(messages=[{"role":"system","content":"test"},{"role":"user","content":"synthetic"}],stage="plan",exclude=[b.id])
+        async def check():
+            with patch.object(runtime,"auth",return_value=True),patch.object(runtime,"targets",return_value=[a,b]),patch.object(runtime,"certified",{a.id,b.id}),patch.object(runtime,"certification_state",{}),patch.object(runtime,"cooldown",{}),patch.object(runtime,"cooldown_reason",{}),patch.object(runtime,"usage",{}),patch.object(runtime,"invoke",AsyncMock(side_effect=runtime.Failure("http_503",20))) as invoke:
+                first=await runtime.generate(payload,None)
+                self.assertEqual(json.loads(first.body)["reasons"],["http_503"])
+                status=json.loads((await runtime.status(None)).body)
+                self.assertEqual(status["models"],[b.id])
+                self.assertEqual(status["certification"][a.id]["state"],"cooldown")
+                second=json.loads((await runtime.generate(payload,None)).body)
+                self.assertEqual(second["reasons"],["cooldown"])
+                self.assertGreater(second["retry_after_seconds"],0)
+                self.assertEqual(second["attempted"],[])
+                self.assertEqual(invoke.await_count,1)
+        asyncio.run(check())
+
+    def test_startup_and_changed_instance_never_call_uncertified_provider(self):
+        a=runtime.Target("gemini","gemini-3.1-flash-lite","fake")
+        payload=runtime.Generate(messages=[{"role":"system","content":"test"},{"role":"user","content":"synthetic"}],stage="plan")
+        async def check():
+            with patch.object(runtime,"auth",return_value=True),patch.object(runtime,"targets",return_value=[a]),patch.object(runtime,"certified",set()),patch.object(runtime,"certification_state",{}),patch.object(runtime,"cooldown",{}),patch.object(runtime,"invoke",AsyncMock()) as invoke:
+                result=await runtime.status(None)
+                self.assertEqual(result.status_code,503)
+                self.assertEqual(json.loads(result.body)["models"],[])
+                self.assertEqual(json.loads((await runtime.generate(payload,None)).body)["reasons"],["not_certified"])
+                payload.expected_instance="another-instance"
+                result=await runtime.generate(payload,None)
+                self.assertEqual(result.status_code,409)
+                self.assertEqual(json.loads(result.body)["reasons"],["runtime_changed"])
+                invoke.assert_not_awaited()
+        asyncio.run(check())
+
+    def test_certification_primary_does_not_block_backup(self):
+        a=runtime.Target("gemini","gemini-3.5-flash-lite","fake")
+        b=runtime.Target("gemini","gemini-3.1-flash-lite","fake")
+        async def check():
+            release=asyncio.Event();backup_done=asyncio.Event()
+            async def certify(t):
+                if t==a:await release.wait()
+                runtime.certified.add(t.id)
+                if t==b:backup_done.set()
+                return "PASS"
+            with patch.object(runtime,"targets",return_value=[a,b]),patch.object(runtime,"certified",set()),patch.object(runtime,"certification_state",{}),patch.object(runtime,"cooldown",{}),patch.object(runtime,"usage",{}),patch.object(runtime,"certify",side_effect=certify):
+                task=asyncio.create_task(runtime.certification_round())
+                try:
+                    await asyncio.wait_for(backup_done.wait(),1)
+                    self.assertTrue(runtime.model_availability(b)["available"])
+                    self.assertFalse(runtime.model_availability(a)["available"])
+                finally:
+                    release.set();await task
+        asyncio.run(check())
+
+    def test_local_quota_exhaustion_is_not_reported_ready(self):
+        a=runtime.Target("gemini","gemini-3.1-flash-lite","fake")
+        with patch.object(runtime,"certified",{a.id}),patch.object(runtime,"usage",{}),patch.object(runtime,"cooldown",{}),patch.dict(runtime.LIMITS,{a.model:(1,2)}):
+            runtime.quota_reserve(a)
+            self.assertEqual(runtime.model_availability(a)["reason"],"local_rpm")
+            self.assertFalse(runtime.model_availability(a)["available"])
+            self.assertGreater(runtime.model_availability(a)["retry_in_seconds"],0)
