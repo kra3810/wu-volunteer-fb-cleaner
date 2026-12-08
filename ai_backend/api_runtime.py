@@ -19,6 +19,14 @@ RUNTIME_PROTOCOL=2
 # Edge and benchmark clients allow 55 seconds; reserve time for the gate and transport.
 REQUEST_DEADLINE=48
 STAGE_TIMEOUTS={"raw":28,"synthesis":22,"plan":15,"review":15,"answer":15}
+# Certification is background synthetic validation, not an interactive
+# request. A provider that responds after 18s should not fail certification
+# just because the interactive transport uses a shorter timeout.
+CERTIFICATION_STAGE_TIMEOUTS={"plan":30,"review":30,"raw":35,"synthesis":35,"answer":30}
+def provider_timeout(stage,diagnostic=False):
+    if diagnostic:return CERTIFICATION_STAGE_TIMEOUTS[stage]
+    return 30 if stage=="raw" else 24 if stage=="synthesis" else 18
+
 def attempt_timeout(stage,remaining,repair=False):
     cap=STAGE_TIMEOUTS[stage]
     if repair:cap=min(cap,20 if stage=="raw" else 12)
@@ -238,7 +246,7 @@ async def invoke(t,stage,system,user,max_tokens,diagnostic=False):
         body={"model":t.model,"messages":[{"role":"system","content":system},{"role":"user","content":user}],"temperature":0.2,"max_tokens":max_tokens}
         if json_mode:body["response_format"]={"type":"json_object"}
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(30 if stage=="raw" else 24 if stage=="synthesis" else 18,connect=5),follow_redirects=False) as c:res=await c.post(url,headers=headers,json=body)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(provider_timeout(stage,diagnostic),connect=5),follow_redirects=False) as c:res=await c.post(url,headers=headers,json=body)
     except httpx.TimeoutException:raise Failure("timeout",15) from None
     except httpx.RequestError:raise Failure("network",15) from None
     if res.status_code!=200:
@@ -267,7 +275,14 @@ RAW="วิเคราะห์ข้อความต้นฉบับตา
 async def probe(t,stage,system,user,max_tokens,diagnostic=False):
     for attempt in range(2):
         try:
-            return await invoke(t,stage,system,user,max_tokens,diagnostic=diagnostic)
+            # Bound the entire diagnostic request, not just individual reads.
+            # Do not retry a timeout immediately: it may have consumed quota.
+            return await asyncio.wait_for(
+                invoke(t,stage,system,user,max_tokens,diagnostic=diagnostic),
+                timeout=provider_timeout(stage,diagnostic)+2,
+            )
+        except asyncio.TimeoutError:
+            raise Failure("timeout",15) from None
         except Failure as e:
             if attempt:raise
             if e.reason==stage+"_invalid_output":
