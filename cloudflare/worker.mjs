@@ -62,7 +62,10 @@ async function forwardRuntime(request,env,url,fetcher){
   if(upstream.status>=300&&upstream.status<400)return json({detail:"เซิร์ฟเวอร์ AI เปลี่ยนเส้นทางผิดปกติ",code:"UPSTREAM_REDIRECT"},503);
   if(!upstream.headers.get("Content-Type")?.includes("application/json"))return json({detail:"เซิร์ฟเวอร์ AI ยังไม่พร้อม กรุณาลองใหม่"},503);
   const data=await upstream.json();
-  if(upstream.status>=500)return json({detail:typeof data.detail==="string"?data.detail:"AI ยังไม่พร้อม",attempted:Array.isArray(data.attempted)?data.attempted:[],reasons:Array.isArray(data.reasons)?data.reasons.filter(x=>typeof x==="string"&&/^[a-z0-9_]{1,80}$/.test(x)):[]},503);
+  if(upstream.status>=500){
+   if(url.pathname==="/api/runtime-status"&&data.runtime_protocol===2&&Array.isArray(data.models)&&typeof data.ready==="boolean")return json(data,503);
+   return json({detail:typeof data.detail==="string"?data.detail:"AI ยังไม่พร้อม",attempted:Array.isArray(data.attempted)?data.attempted:[],reasons:Array.isArray(data.reasons)&&data.reasons.length?data.reasons.filter(x=>typeof x==="string"&&/^[a-z0-9_]{1,80}$/.test(x)):["upstream_unavailable"],retry_after_seconds:Number.isFinite(data.retry_after_seconds)?Math.max(0,data.retry_after_seconds):0,runtime_instance:typeof data.runtime_instance==="string"?data.runtime_instance:null},503);
+  }
   return json(data,upstream.status);
  }catch(e){
   const code=controller.signal.aborted?"UPSTREAM_TIMEOUT":e?.name==="SyntaxError"?"UPSTREAM_JSON":"UPSTREAM_NETWORK";

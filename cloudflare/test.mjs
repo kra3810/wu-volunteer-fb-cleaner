@@ -197,3 +197,13 @@ test('benchmark page and script require the same access authentication',async()=
   assert.equal(authorized.headers.get('Cache-Control'),'private, no-store');
  }
 });
+
+test('preserves structured unready status and nonempty failure reasons',async()=>{
+ const config={...env,WU_AI_EDGE_SECRET:'b'.repeat(32)};
+ const status={runtime_protocol:2,runtime_instance:'instance-a',ready:false,models:[],certification:{'gemini:test':{state:'checking',reason:'not_certified'}}};
+ const result=await handle(new Request('https://example.test/api/runtime-status'),config,async()=>true,async()=>Response.json(status,{status:503}));
+ assert.equal(result.status,503);assert.deepEqual(await result.json(),status);
+ const req=new Request('https://example.test/api/runtime-generate',{method:'POST',headers:{Origin:'https://example.test','Content-Type':'application/json'},body:'{}'});
+ const out=await handle(req,config,async()=>true,async()=>Response.json({reasons:['cooldown'],retry_after_seconds:15,runtime_instance:'instance-a'},{status:503}));
+ assert.equal(out.status,503);const body=await out.json();assert.deepEqual(body.reasons,['cooldown']);assert.equal(body.retry_after_seconds,15);
+});

@@ -23,11 +23,12 @@ async function request(config,endpoint,body){
  const timer=setTimeout(cancel,55000);
  try{
   const r=await fetch('/api/runtime-'+endpoint,{method:body?'POST':'GET',credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,redirect:'error',cache:'no-store',signal:timeout.signal});
-  if(r.status===401||r.status===403)throw Error('Authentication required (HTTP '+r.status+')');
+  if(r.status===401||r.status===403)throw responseError(r.status,{});
   const data=await r.json();
-  if(!r.ok&&!(endpoint==='status'&&Array.isArray(data.models)&&r.status===503))throw Error('HTTP '+r.status+' '+(Array.isArray(data.reasons)?data.reasons.filter(s=>typeof s==='string'&&/^[a-z0-9_]+$/.test(s)).join(','):''));
+  if(!r.ok&&!(endpoint==='status'&&Array.isArray(data.models)&&r.status===503))throw responseError(r.status,data);
   return data;
- }finally{clearTimeout(timer);config.signal?.removeEventListener('abort',cancel)}
+ }catch(e){if(e.status||config.signal?.aborted)throw e;throw blockedError('transport_error','เชื่อมต่อ Gateway ไม่สำเร็จ: '+String(e.message||e).slice(0,140))}
+ finally{clearTimeout(timer);config.signal?.removeEventListener('abort',cancel)}
 }
 /* CORE */
 const byId=id=>document.getElementById(id);
@@ -45,21 +46,21 @@ function persist(){
 }
 function safeImport(value){
  if(value?.mode!=='live'||value.synthetic_only!==true||!['full','smoke'].includes(value.suite)||!Array.isArray(value.results))throw Error('ไฟล์ไม่ใช่ผล Benchmark API จริง');
- return {mode:'live',suite:value.suite,synthetic_only:true,gateway_requests:0,imported:true,results:knownModels.flatMap(model=>{
+ return {mode:'live',suite:value.suite,synthetic_only:true,gateway_requests:0,runtime_revision:value.runtime_revision||null,imported:true,results:knownModels.flatMap(model=>{
   const source=value.results.find(x=>x.model===model);
   if(!source||!Array.isArray(source.items))return [];
   const items=cases.filter(c=>!c.mockOnly).flatMap(c=>{
    const item=source.items.find(x=>x.id===c.id&&x.pass===true);
    if(!item)return [];
    const num=k=>Number.isFinite(item[k])&&item[k]>=0?item[k]:null;
-   return [{id:c.id,category:c.category,pass:true,error:null,elapsed_ms:num('elapsed_ms'),wait_ms:num('wait_ms'),gateway_ms:num('gateway_ms'),api_requests:num('api_requests'),imported:true}];
+   return [{id:c.id,category:c.category,pass:true,error:null,elapsed_ms:num('elapsed_ms'),wait_ms:num('wait_ms'),gateway_ms:num('gateway_ms'),api_requests:num('api_requests'),runtime_revision:item.runtime_revision||value.runtime_revision||null,imported:true}];
   });
   return [{model,items}];
  })};
 }
 function reportResult(){
  for(const r of lastResult.results){
-  r.passed=r.items.filter(x=>x.pass===true).length;r.failed=r.items.filter(x=>x.pass===false).length;r.skipped=r.items.filter(x=>x.pass===null).length;
+  r.passed=r.items.filter(x=>x.pass===true).length;r.failed=r.items.filter(x=>x.pass===false).length;r.skipped=r.items.filter(x=>x.pass===null).length;r.imported_passed=r.items.filter(x=>x.pass===true&&x.imported).length;r.current_passed=r.items.filter(x=>x.pass===true&&!x.imported).length;
  }
 }
 async function run(mode){
@@ -76,8 +77,9 @@ async function run(mode){
  try{
   let allModels=['mock'],available=['mock'],models=['mock'];
   if(live){
-   const status=await request(config,'status');
+   const status=verifyStatus(config,await request(config,'status'));
    available=(status.models||[]).filter(m=>knownModels.includes(m));
+   lastResult.runtime_revision=config.revision;
    allModels=knownModels.slice();
    models=selectedModel==='all'?allModels:allModels.filter(m=>m===selectedModel);
    if(!models.length)throw Error('ไม่พบโมเดลที่เลือก');
@@ -87,27 +89,33 @@ async function run(mode){
     append(model+' ยังไม่พร้อม'+(state?.retry_in_seconds?' · ตรวจใหม่ใน '+state.retry_in_seconds+' วินาที':''));
    }
   }
+  let stopAll=null;
   for(const model of models){
+   let stopModel=null;
    let r=results.find(x=>x.model===model);
    if(!r){r={model,items:[]};results.push(r)}
    for(const c of selected){
     if(r.items.some(x=>x.id===c.id&&x.pass===true)){append(model+' · '+c.id+' · ใช้ผลเดิมที่ผ่าน');continue}
     r.items=r.items.filter(x=>x.id!==c.id);
-    if(!available.includes(model)||signal.aborted||budget.used>=budget.limit){
-     r.items.push({id:c.id,category:c.category,pass:null,error:!available.includes(model)?'model unavailable':signal.aborted?'cancelled':'budget exhausted',elapsed_ms:0,api_requests:0});continue;
+    if(stopAll||stopModel||signal.aborted||budget.used>=budget.limit){
+     r.items.push({id:c.id,category:c.category,pass:null,error:stopAll||stopModel||(signal.aborted?'cancelled':'budget exhausted'),elapsed_ms:0,api_requests:0});continue;
     }
     append(model+' · '+c.id+' …');
     const item=await execute(c,{live,config,model,exclude:allModels.filter(m=>m!==model),budget,interval:5500});
+    item.runtime_revision=config.revision||null;
     r.items.push(item);append((item.pass===null?'SKIP':item.pass?'PASS':'FAIL')+' · Gateway '+item.gateway_ms+' ms · รอ '+item.wait_ms+' ms · '+item.api_requests+' calls'+(item.error?' · '+item.error:''));
     lastResult.gateway_requests=budget.used;
     if(live)persist();
-    if(item.error?.includes('Authentication required'))controller.abort();
+    if(item.blocked_code){
+     stopModel=item.blocked_code;append('หยุดทดสอบโมเดลนี้: '+stopModel+' (ไม่คิดเป็นคำตอบผิด)');
+     if(['runtime_changed','runtime_protocol','authentication_required'].includes(stopModel))stopAll=stopModel;
+    }
    }
   }
  }catch(e){append('หยุด: '+String(e.message||e).slice(0,200))}
  finally{
   reportResult();
-  for(const r of results)append(r.model+': '+r.passed+' ผ่าน / '+r.failed+' ไม่ผ่าน / '+r.skipped+' ยังไม่ได้ทดสอบ');
+  for(const r of results)append(r.model+': '+r.passed+' ผ่าน (ผลใหม่ '+r.current_passed+' / ผลเดิม '+r.imported_passed+') / '+r.failed+' ไม่ผ่าน / '+r.skipped+' ยังไม่ได้ทดสอบ');
   Object.assign(lastResult,{gateway_requests:live?budget.used:0,cancelled:signal.aborted,generated_at:new Date().toISOString()});
   if(live)persist();
   byId('download').disabled=!results.length;buttonState(false);controller=null;

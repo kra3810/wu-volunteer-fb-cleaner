@@ -1,4 +1,4 @@
-import asyncio, hmac, json, logging, os, re, time
+import asyncio, hmac, json, logging, math, os, re, time, uuid
 from dataclasses import dataclass
 from typing import Literal
 from collections import deque
@@ -13,6 +13,9 @@ log=logging.getLogger("uvicorn.error")
 certified=set()
 certification_state={}
 cooldown={}
+cooldown_reason={}
+RUNTIME_INSTANCE=uuid.uuid4().hex
+RUNTIME_PROTOCOL=2
 gate=asyncio.Lock()
 # Local guard; provider quotas are shared across all clients of the project.
 LIMITS={"gemini-3.5-flash-lite":(12,450),"gemini-3.1-flash-lite":(12,450),"gemini-3.6-flash":(4,18)}
@@ -63,6 +66,7 @@ class Generate(BaseModel):
     stage:Literal["plan","review","raw","synthesis","answer"]
     max_tokens:int=Field(default=900,ge=32,le=1800)
     exclude:list[str]=Field(default_factory=list,max_length=5)
+    expected_instance:str|None=Field(default=None,max_length=64)
 class Failure(Exception):
     def __init__(self,reason,retry=0):self.reason=reason;self.retry=retry
 def parse(text):
@@ -298,26 +302,28 @@ def certification_delay(attempt,reason):
     floor=3600 if reason=="local_rpd" else 1800 if reason in {"http_400","http_401","http_403","http_404"} else 120
     return max(floor,min(1800,120*2**min(max(attempt-1,0),4)))
 
+async def certify_due(t):
+    if t.provider!="gemini" or t.id in certified:return
+    state=certification_state.setdefault(t.id,{"attempts":0,"next_at":0,"state":"pending","reason":None})
+    if state["state"]=="checking" or state["next_at"]>time.monotonic():return
+    state.update(state="checking",attempts=state["attempts"]+1)
+    result=await certify(t)
+    if t.id in certified:
+        state.update(state="ready",reason=None,next_at=0)
+        log.info("WU_RUNTIME_MODEL_READY %s",t.id)
+    else:
+        reason=result.removeprefix("FAIL ") if isinstance(result,str) else "unexpected"
+        delay=certification_delay(state["attempts"],reason)
+        state.update(state="retry_wait",reason=reason,next_at=time.monotonic()+delay)
+        log.info("WU_RUNTIME_RECOVERY %s retry_in=%ss reason=%s",t.id,delay,reason)
+
 async def certification_round():
-    for t in targets():
-        if t.provider!="gemini" or t.id in certified:continue
-        state=certification_state.setdefault(t.id,{"attempts":0,"next_at":0,"state":"pending","reason":None})
-        if state["next_at"]>time.monotonic():continue
-        state.update(state="checking",attempts=state["attempts"]+1)
-        result=await certify(t)
-        if t.id in certified:
-            state.update(state="ready",reason=None,next_at=0)
-        else:
-            reason=result.removeprefix("FAIL ") if isinstance(result,str) else "unexpected"
-            delay=certification_delay(state["attempts"],reason)
-            state.update(state="retry_wait",reason=reason,next_at=time.monotonic()+delay)
-            log.info("WU_RUNTIME_RECOVERY %s retry_in=%ss reason=%s",t.id,delay,reason)
+    # Independent model quotas: a slow or overloaded primary must not delay backup.
+    await asyncio.gather(*(certify_due(t) for t in targets() if t.provider=="gemini" and t.id not in certified))
     log.info("WU_RUNTIME_READY %s",json.dumps(sorted(certified)))
 
 async def startup():
-    if os.getenv("WU_AI_RUNTIME_ENABLED")!="1":return
-    if os.getenv("WU_AI_CERTIFY")!="1":return
-    # Lifespan owns this single task and cancels it at shutdown.
+    if os.getenv("WU_AI_RUNTIME_ENABLED")!="1" or os.getenv("WU_AI_CERTIFY")!="1":return
     while True:
         await certification_round()
         pending=[t for t in targets() if t.provider=="gemini" and t.id not in certified]
@@ -325,13 +331,56 @@ async def startup():
         next_at=min(certification_state.get(t.id,{}).get("next_at",0) for t in pending)
         await asyncio.sleep(max(1,next_at-time.monotonic()))
 
-def certification_status():
+async def wait_for_initial_ready(task,timeout=40):
+    # Bound startup waiting: if every model is unavailable, expose explicit
+    # readiness errors rather than making the whole service crash-loop.
+    if os.getenv("WU_AI_RUNTIME_ENABLED")!="1" or os.getenv("WU_AI_CERTIFY")!="1":return
+    end=time.monotonic()+timeout
+    while not task.done() and not any(model_availability(t)["available"] for t in targets() if t.provider=="gemini"):
+        states=[certification_state.get(t.id,{}).get("state") for t in targets() if t.provider=="gemini"]
+        if not states or all(x=="retry_wait" for x in states):break
+        if time.monotonic()>=end:break
+        await asyncio.sleep(.25)
+
+def model_availability(t):
     now=time.monotonic()
-    return {t.id:{"state":"ready" if t.id in certified else certification_state.get(t.id,{}).get("state","pending"),
-                  "reason":certification_state.get(t.id,{}).get("reason"),
-                  "retry_in_seconds":max(0,int(certification_state.get(t.id,{}).get("next_at",0)-now)),
-                  "cooldown_seconds":max(0,int(cooldown.get(t.id,0)-now))}
-            for t in targets() if t.provider=="gemini"}
+    state=certification_state.get(t.id,{})
+    retry=max(0,math.ceil(state.get("next_at",0)-now))
+    cd=max(0,math.ceil(cooldown.get(t.id,0)-now))
+    quota=quota_status(t)
+    if t.id not in certified:
+        status=state.get("state","pending")
+        return {"available":False,"certified":False,"state":status,"reason":"not_certified","last_reason":state.get("reason"),"retry_in_seconds":retry,"cooldown_seconds":cd}
+    reason=None
+    if cd:
+        reason="cooldown";retry=cd
+    elif quota and quota["rpd_used_local"]>=quota["rpd_limit"]:
+        reason="local_rpd"
+        # This guard resets at Pacific midnight; a recheck is cheap and does not call the provider.
+        retry=3600
+    elif quota and quota["rpm_used_local"]>=quota["rpm_limit"]:
+        reason="local_rpm"
+        active=[x for x in usage.get(t.id,{}).get("minute",[]) if now-x<60]
+        retry=max(1,math.ceil(60-now+min(active))) if active else 60
+    return {"available":reason is None,"certified":True,"state":"ready" if reason is None else reason,
+            "reason":reason,"last_reason":cooldown_reason.get(t.id) if cd else None,
+            "retry_in_seconds":retry if reason else 0,"cooldown_seconds":cd}
+
+def certification_status():
+    return {t.id:model_availability(t) for t in targets() if t.provider=="gemini"}
+
+def runtime_meta():
+    return {"runtime_protocol":RUNTIME_PROTOCOL,"runtime_instance":RUNTIME_INSTANCE,
+            "runtime_revision":os.getenv("RENDER_GIT_COMMIT","local")[:64]}
+
+def unavailable_response(reasons,attempted=None,blocked=None,detail=None,status=503):
+    reasons=list(dict.fromkeys(reasons or ["no_eligible_model"]))
+    blocked=blocked or {}
+    retries=[v.get("retry_in_seconds",0) for v in blocked.values() if v.get("retry_in_seconds",0)>0]
+    return JSONResponse({**runtime_meta(),"detail":detail or "AI ยังไม่พร้อมใช้งาน กรุณาตรวจสอบสถานะแล้วลองใหม่",
+                         "attempted":attempted or [],"reasons":reasons,"blocked":blocked,
+                         "retry_after_seconds":min(retries) if retries else 0},status)
+
 def identified_allowed():
     return os.getenv("WU_AI_PAID_PERSONAL_DATA_ALLOWED")=="1"
 def auth(request):
@@ -340,11 +389,16 @@ def auth(request):
 @router.get("/api/runtime-status")
 async def status(request:Request):
     if not auth(request):return JSONResponse({"detail":"Trusted gateway required"},403)
-    models=[t.id for t in targets() if t.id in certified and t.provider=="gemini"]
-    return JSONResponse({"ready":bool(models),"models":models,"certified_candidates":sorted(certified),"certification":certification_status(),"identified_allowed":identified_allowed(),"quota_local":{t.id:quota_status(t) for t in targets() if t.provider=="gemini"}},200 if models else 503)
+    states=certification_status()
+    models=[k for k,v in states.items() if v["available"]]
+    return JSONResponse({**runtime_meta(),"ready":bool(models),"models":models,"configured_models":list(states),
+                         "certified_candidates":sorted(certified),"certification":states,"identified_allowed":identified_allowed(),
+                         "quota_local":{t.id:quota_status(t) for t in targets() if t.provider=="gemini"}},200 if models else 503)
 @router.post("/api/runtime-generate")
 async def generate(payload:Generate,request:Request):
     if not auth(request):return JSONResponse({"detail":"Trusted gateway required"},403)
+    if payload.expected_instance and payload.expected_instance!=RUNTIME_INSTANCE:
+        return unavailable_response(["runtime_changed"],detail="เซิร์ฟเวอร์ AI เปลี่ยนรุ่นระหว่างทดสอบ กรุณาเริ่มหรือทดสอบต่อใหม่",status=409)
     if [m.role for m in payload.messages]!=["system","user"]:return JSONResponse({"detail":"Invalid messages"},400)
     system,user=[m.content for m in payload.messages]
     if payload.stage in {"raw","synthesis"}:
@@ -357,17 +411,25 @@ async def generate(payload:Generate,request:Request):
                 return JSONResponse({"detail":"โหมดข้อมูลจริงต้องใช้บริการที่ได้รับอนุญาตให้ประมวลผลข้อมูลส่วนบุคคลและยืนยันก่อนส่ง"},403)
         except (ValueError,AttributeError):
             return JSONResponse({"detail":"ข้อมูลการอนุญาตไม่ถูกต้อง"},400)
-    eligible=[t for t in targets() if t.id in certified and t.id not in payload.exclude and t.provider=="gemini"]
-    if not eligible:return JSONResponse({"detail":"ยังไม่มีโมเดลที่ผ่านการทดสอบและได้รับอนุญาตสำหรับงานนี้"},503)
+    eligible=[t for t in targets() if t.id not in payload.exclude and t.provider=="gemini"]
+    if not eligible:return unavailable_response(["no_eligible_model"])
+    blocked={t.id:model_availability(t) for t in eligible}
+    if not any(v["available"] for v in blocked.values()):
+        return unavailable_response([v["reason"] for v in blocked.values()],blocked=blocked)
     tried=[]
     failures=[]
+    blocked={}
     try:
         await asyncio.wait_for(gate.acquire(),timeout=3)
     except asyncio.TimeoutError:
-        return JSONResponse({"detail":"AI กำลังประมวลผลคำขออื่น กรุณาลองใหม่"},503)
+        return unavailable_response(["busy"],detail="AI กำลังประมวลผลคำขออื่น กรุณาลองใหม่")
     try:
         for t in eligible:
-            if cooldown.get(t.id,0)>time.monotonic():continue
+            state=model_availability(t)
+            if not state["available"]:
+                blocked[t.id]=state
+                failures.append(state["reason"])
+                continue
             tried.append(t.id)
             try:
                 try:
@@ -379,13 +441,19 @@ async def generate(payload:Generate,request:Request):
                     if payload.stage in {"plan","review"}:
                         correction='\nPrevious response failed validation. Return exactly the required JSON object. For search use {"kind":"search","query":"ทีม65 คะแนน0","filter":"all"}; for opening one numeric team use number with field=team and integer value. No extra keys. For review use existing tool evidence and do not repeat executed tools.'
                     text=await asyncio.wait_for(invoke(t,payload.stage,system+correction,user,payload.max_tokens),timeout=12)
-                return JSONResponse({"text":text,"model":t.id,"attempted":tried})
+                return JSONResponse({**runtime_meta(),"text":text,"model":t.id,"attempted":tried})
             except asyncio.TimeoutError:
                 cooldown[t.id]=time.monotonic()+15
+                cooldown_reason[t.id]="timeout"
+                blocked[t.id]=model_availability(t)
                 failures.append("timeout")
                 log.info("WU_RUNTIME_FAILURE %s %s timeout",t.id,payload.stage)
             except Failure as e:
-                if e.retry:cooldown[t.id]=time.monotonic()+e.retry
+                if e.retry:
+                    cooldown[t.id]=time.monotonic()+e.retry
+                    cooldown_reason[t.id]=e.reason
+                state=model_availability(t)
+                if not state["available"]:blocked[t.id]=state
                 failures.append(e.reason)
                 log.info("WU_RUNTIME_FAILURE %s %s %s",t.id,payload.stage,e.reason)
     finally:
@@ -393,5 +461,5 @@ async def generate(payload:Generate,request:Request):
     detail="AI ที่ผ่านการทดสอบยังไม่พร้อม กรุณาวิเคราะห์ต่อภายหลัง"
     if any(x.startswith("raw_invalid_output") for x in failures):detail="ผลวิเคราะห์ไม่ผ่านการตรวจหลักฐานต้นฉบับ แม้ลองแก้ไขแล้ว กรุณาวิเคราะห์ต่อ"
     elif any(x in {"quota","local_rpm","local_rpd"} for x in failures):detail="ถึงขีดจำกัดการเรียก API ของโมเดล กรุณาวิเคราะห์ต่อภายหลัง"
-    return JSONResponse({"detail":detail,"attempted":tried,"reasons":failures},503)
+    return unavailable_response(failures,attempted=tried,blocked=blocked,detail=detail)
 

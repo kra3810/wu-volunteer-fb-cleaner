@@ -23,15 +23,15 @@ test('browser smoke uses authenticated same-origin routes and pins each model',a
  const h=setup(async(url,opts)=>{
   calls.push({url,opts});
   assert.equal(opts.credentials,'same-origin');assert.equal(opts.redirect,'error');
-  if(url.endsWith('status'))return {ok:true,status:200,json:async()=>({ready:true,models})};
+  if(url.endsWith('status'))return {ok:true,status:200,json:async()=>({ready:true,models,runtime_protocol:2,runtime_instance:'instance-a',runtime_revision:'rev-a'})};
   const b=JSON.parse(opts.body),model=models.find(x=>!b.exclude.includes(x));
-  assert.equal(b.exclude.length,1);
+  assert.equal(b.exclude.length,1);assert.equal(b.expected_instance,'instance-a');
   const question=JSON.parse(b.messages[1].content).question;
   const tool=question.includes('เปอร์เซ็นต์')?{kind:'calculate',scope:'all',numerator:'hidden',denominator:'rows'}:{kind:'count',scope:'all',metric:'active_students'};
-  return {ok:true,status:200,json:async()=>({model,text:JSON.stringify({calls:[tool]})})};
+  return {ok:true,status:200,json:async()=>({model,runtime_instance:'instance-a',text:JSON.stringify({calls:[tool]})})};
  });
  const r=await h.run('smoke');
- assert.equal(r.gateway_requests,4);assert.deepEqual(r.results.map(x=>x.passed),[2,2]);assert.equal(calls.length,5);
+ assert.equal(r.gateway_requests,4);assert.deepEqual(r.results.map(x=>x.passed),[2,2]);assert.equal(calls.length,9);
 });
 test('authentication failure stops the run rather than retrying credentials',async()=>{
  let count=0;const h=setup(async()=>{count++;return {ok:false,status:401}});
@@ -48,10 +48,10 @@ test('old cancelled reports retain only passing cases and mark missing timing un
 test('resume skips successful cases and records unavailable model without failure',async()=>{
  const models=['gemini:gemini-3.5-flash-lite','gemini:gemini-3.1-flash-lite'];let requests=0;
  const h=setup(async(url,opts)=>{
-  if(url.endsWith('status'))return {ok:true,status:200,json:async()=>({ready:true,models:[models[1]]})};
+  if(url.endsWith('status'))return {ok:true,status:200,json:async()=>({ready:true,models:[models[1]],runtime_protocol:2,runtime_instance:'instance-a',runtime_revision:'rev-a'})};
   requests++;
   const b=JSON.parse(opts.body);assert.deepEqual(b.exclude,[models[0]]);
-  return {ok:true,status:200,json:async()=>({model:models[1],text:JSON.stringify({calls:[{kind:'calculate',scope:'all',numerator:'hidden',denominator:'rows'}]})})};
+  return {ok:true,status:200,json:async()=>({model:models[1],runtime_instance:'instance-a',text:JSON.stringify({calls:[{kind:'calculate',scope:'all',numerator:'hidden',denominator:'rows'}]})})};
  });
  vm.runInContext("lastResult={mode:'live',suite:'smoke',results:[{model:'gemini:gemini-3.1-flash-lite',items:[{id:'count',pass:true}]}]}",h.ctx);
  const r=await h.run('resume');
@@ -64,7 +64,7 @@ test('resume skips successful cases and records unavailable model without failur
 test('cancellation during API request is skipped, not failed',async()=>{
  let calls=0;
  const h=setup(async(url,opts)=>{
-  if(url.endsWith('status'))return {ok:true,status:200,json:async()=>({ready:true,models:['gemini:gemini-3.1-flash-lite']})};
+  if(url.endsWith('status'))return {ok:true,status:200,json:async()=>({ready:true,models:['gemini:gemini-3.1-flash-lite'],runtime_protocol:2,runtime_instance:'instance-a',runtime_revision:'rev-a'})};
   calls++;vm.runInContext('controller.abort()',h.ctx);
   throw Error('request aborted');
  });
@@ -72,4 +72,50 @@ test('cancellation during API request is skipped, not failed',async()=>{
  assert.equal(calls,1);
  assert.equal(r.results.reduce((n,x)=>n+x.failed,0),0);
  assert.equal(r.cancelled,true);
+});
+
+const models=['gemini:gemini-3.5-flash-lite','gemini:gemini-3.1-flash-lite'];
+const statusReply=(instance='instance-a',available=models)=>({ok:available.length>0,status:available.length?200:503,json:async()=>({runtime_protocol:2,runtime_instance:instance,runtime_revision:'rev-a',ready:available.length>0,models:available,configured_models:models})});
+test('one provider outage stops its model; other model still runs, not 13 false failures',async()=>{
+ let a=0,b=0;
+ const h=setup(async(url,opts)=>{
+  if(url.endsWith('status'))return statusReply();
+  const body=JSON.parse(opts.body),model=models.find(x=>!body.exclude.includes(x));
+  if(model===models[0]){a++;return {ok:false,status:503,json:async()=>({reasons:['http_503']})}}
+  b++;
+  const question=JSON.parse(body.messages[1].content).question;
+  const tool=question.includes('เปอร์เซ็นต์')?{kind:'calculate',scope:'all',numerator:'hidden',denominator:'rows'}:{kind:'count',scope:'all',metric:'active_students'};
+  return {ok:true,status:200,json:async()=>({model,runtime_instance:'instance-a',text:JSON.stringify({calls:[tool]})})};
+ });
+ const r=await h.run('smoke');
+ assert.equal(a,1);assert.equal(b,2);
+ assert.equal(r.results[0].failed,0);assert.equal(r.results[0].skipped,2);
+ assert.equal(r.results[1].passed,2);assert.equal(r.gateway_requests,3);
+});
+test('a deployment switch prevents all subsequent generation calls',async()=>{
+ let statuses=0,generates=0;
+ const h=setup(async(url,opts)=>{
+  if(url.endsWith('status'))return statusReply(++statuses===1?'old':'new');
+  generates++;throw Error('must not generate');
+ });
+ const r=await h.run('full');
+ assert.equal(generates,0);
+ assert.equal(r.results.reduce((n,x)=>n+x.failed,0),0);
+ assert.equal(r.results.reduce((n,x)=>n+x.skipped,0),26);
+ assert.equal(r.results[0].items[0].blocked_code,'runtime_changed');
+});
+test('all models unready costs no model requests',async()=>{
+ let generates=0;const h=setup(async(url)=>{if(url.endsWith('status'))return statusReply('instance-a',[]);generates++;throw Error('must not generate')});
+ const r=await h.run('full');
+ assert.equal(generates,0);assert.equal(r.results.reduce((n,x)=>n+x.skipped,0),26);
+});
+test('synthesis fallback after an outage cannot be scored as model success or failure',async()=>{
+ const h=setup(async(url)=>url.endsWith('status')?statusReply():{ok:false,status:503,json:async()=>({reasons:['cooldown']})});
+ const r=await vm.runInContext("execute(cases.find(c=>c.id==='highlights'),{live:true,config:{},model:knownModels[0],exclude:[knownModels[1]],budget:{used:0,limit:2,next:0},interval:0})",h.ctx);
+ assert.equal(r.pass,null);assert.equal(r.blocked_code,'cooldown');
+});
+test('schema-invalid model output is not misclassified as an availability failure',()=>{
+ const h=setup(()=>{throw Error('no network')});
+ assert.equal(vm.runInContext("responseError(503,{reasons:['plan_invalid_output']}).infrastructure",h.ctx),false);
+ assert.equal(vm.runInContext("responseError(503,{reasons:['http_503']}).infrastructure",h.ctx),true);
 });

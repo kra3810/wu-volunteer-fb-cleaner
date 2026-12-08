@@ -82,3 +82,22 @@ Older reports do not contain split timing; their gateway/wait metrics are
 unknown rather than inferred. New reports separate elapsed time, pacing wait
 and gateway round-trip time (not pure model computation).
 The gateway count is for the current run, not the sum of imported runs.
+
+
+## Runtime readiness protocol v2
+
+The authenticated status endpoint lists only certified models eligible under
+the local cooldown and quota guards. Certification runs concurrently per
+model; startup waits up to 40 seconds for the first available model, then
+exposes explicit readiness if no model is available. Liveness and AI readiness
+are separate so an upstream outage does not restart the service repeatedly.
+
+The live runner checks readiness before every generation request and pins
+the backend instance. A restart or deployment aborts further generation;
+provider outages, quota, cooldown, and missing certification are skipped,
+not model errors. A real invalid structured model output remains a failure.
+After an availability failure the runner stops sending requests to that model
+for the current run. Results from earlier runs are labeled separately;
+use a fresh full run to assess the current revision. A status request does
+not use provider generation quota. Actual provider calls may still exceed
+gateway generation count due to repair and certification.
