@@ -42,14 +42,24 @@ Run `npm test` inside cloudflare, `node --test ai/test*.cjs` from the repository
 Browser integration is tested using simulated responses; actual Access identity, Workers AI, Render hosting and WebGPU model inference need real-environment acceptance tests. The default deployment settings keep AI calls disabled until setup. Do not publish credentials or student records.
 
 
-### Access PIN screen
-The Worker uses pin_pending mode. Until the WU_EDGE_PIN secret is set, the
-existing strong Basic authentication remains required. Add the eight-digit
-WU_EDGE_PIN as a Cloudflare Worker Secret, never as a public variable or in
-source code; the login screen then activates. Existing WU_EDGE_ACCESS_PASSWORD
-is retained as signing material and for scripted runtime API clients.
-Remembered login lasts 30 days using a signed HttpOnly Secure cookie; unchecked
-login uses a session cookie with a 12-hour maximum lifetime. Changing the PIN
-invalidates sessions. Visit /auth/logout to remove a remembered session.
-The login limiter is 10 attempts per minute per IP per Cloudflare location.
-A shared PIN does not establish individual identities.
+
+### Database-backed access PIN
+The Worker uses db_pin mode. PIN and hint are kept in public.website_access
+in Supabase as bcrypt hash and hint, accessible only to server-side roles.
+The Supabase Edge Function website-access-verify pins the public Ed25519 key
+of the WU Score Worker and verifies signed, fresh requests; the DB RPC
+verify_website_access_signed uses the nonce as the login log ID to prevent
+replay. The worker derives the separate signing key using HKDF with domain
+separation from existing server-side secrets. Never print or export private keys.
+No additional service-role key is sent to Cloudflare or the browser.
+The log records outcome, timestamp, device class and browser class only.
+Remembered sessions last 30 days, unchecked sessions at most 12 hours;
+a change in WU_SESSION_EPOCH invalidates existing cookies. When rotating
+the database PIN, change the session epoch as well. When rotating server-side
+signing secrets, update the pinned public key through controlled deployment.
+Visit /auth/logout to clear a remembered session.
+The rate limiter allows 10 attempts per minute per IP per Cloudflare location.
+A shared PIN is not an individual identity system. Existing Supabase data
+permissions are unchanged; the Worker gate does not replace database RLS.
+
+If database verification is unavailable, /auth/legacy requires the original strong Basic credentials and grants a browser-session cookie only. Legacy fallback does not use or log a PIN attempt.

@@ -1,3 +1,4 @@
+import {dbConfigured,verifyDatabase} from './db-access.mjs';
 // Standalone access screen: no protected assets or database scripts are loaded.
 const COOKIE='__Host-wu_session';
 const DAY=86400;
@@ -12,10 +13,10 @@ function safeNext(value,origin){
  }catch{return '/'}
 }
 export function pinConfigured(env){
- return typeof env.WU_EDGE_PIN==='string'&&/^\d{8}$/.test(env.WU_EDGE_PIN)&&typeof env.WU_EDGE_ACCESS_PASSWORD==='string'&&env.WU_EDGE_ACCESS_PASSWORD.length>=24&&typeof env.WU_LOGIN_LIMITER?.limit==='function';
+ return (env.WU_EDGE_AUTH_MODE==='db_pin'?dbConfigured(env):typeof env.WU_EDGE_PIN==='string'&&/^\d{8}$/.test(env.WU_EDGE_PIN))&&typeof env.WU_EDGE_ACCESS_PASSWORD==='string'&&env.WU_EDGE_ACCESS_PASSWORD.length>=24&&typeof env.WU_LOGIN_LIMITER?.limit==='function';
 }
 async function signature(env,payload){
- const key=await crypto.subtle.importKey('raw',enc.encode(env.WU_EDGE_ACCESS_PASSWORD+'|wu-pin-session-v1|'+env.WU_EDGE_PIN),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
+ const key=await crypto.subtle.importKey('raw',enc.encode(env.WU_EDGE_ACCESS_PASSWORD+(env.WU_EDGE_AUTH_MODE==='db_pin'?'|wu-db-pin-session-v1|'+(env.WU_SESSION_EPOCH||'1'):'|wu-pin-session-v1|'+env.WU_EDGE_PIN)),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
  return new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode(payload)));
 }
 function hex(bytes){return Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('')}
@@ -31,7 +32,7 @@ export async function sessionAuthorized(request,env,now=Date.now()){
  if(Number(exp)<=seconds||Number(exp)>seconds+30*DAY)return false;
  return equal(sig,hex(await signature(env,exp+'.'+id)));
 }
-async function sessionCookie(env,remember,now=Date.now()){
+export async function sessionCookie(env,remember,now=Date.now()){
  const age=remember?30*DAY:12*3600;
  const payload=Math.floor(now/1000+age)+'.'+hex(crypto.getRandomValues(new Uint8Array(16)));
  return COOKIE+'='+payload+'.'+hex(await signature(env,payload))+'; Path=/; Secure; HttpOnly; SameSite=Lax'+(remember?'; Max-Age='+age:'');
@@ -59,15 +60,15 @@ input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--tint)}.reveal{
 </style></head><body><main class="overlay"><section class="card" aria-labelledby="title"><div class="lock" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></div>
 <h1 id="title">${logout?'ออกจากระบบ':'เข้าสู่ระบบคีย์คะแนน'}</h1><p class="sub">${logout?'ลบการจดจำการเข้าสู่ระบบบนเบราว์เซอร์นี้':'กรอกรหัสผ่านเพื่อเข้าใช้งานเว็บไซต์'}</p>
 ${message?'<div class="error" role="alert">'+escapeHTML(message)+'</div>':''}
-${logout?`<form method="post" action="/auth/logout"><button class="primary">ออกจากระบบ</button></form><p class="foot"><a href="/">กลับหน้าเว็บ</a></p>`:`<form method="post" action="/auth/login" id="login-form"><input type="hidden" name="next" value="${escapeHTML(next)}"><label class="field" for="pin">รหัสผ่าน</label><div class="input"><input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8" pattern="[0-9]{8}" required autofocus aria-describedby="hint" placeholder="••••••••"><button type="button" class="reveal" id="reveal" aria-label="แสดงรหัสผ่าน" aria-pressed="false">แสดง</button></div><p class="hint" id="hint">คำใบ้: รหัสคอมคีย์คะแนน</p><label class="remember"><input type="checkbox" name="remember" value="1" ${remember?'checked':''}>จดจำการเข้าสู่ระบบบนเครื่องนี้</label><button class="primary" id="submit">เข้าสู่ระบบ</button></form><p class="foot">จดจำได้นาน 30 วัน · ไม่ต้องกรอกใหม่เมื่อรีเฟรช</p>`}
+${logout?`<form method="post" action="/auth/logout"><button class="primary">ออกจากระบบ</button></form><p class="foot"><a href="/">กลับหน้าเว็บ</a></p>`:`<form method="post" action="/auth/login" id="login-form"><input type="hidden" name="next" value="${escapeHTML(next)}"><label class="field" for="pin">รหัสผ่าน</label><div class="input"><input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8" pattern="[0-9]{8}" required autofocus aria-describedby="hint" placeholder="••••••••"><button type="button" class="reveal" id="reveal" aria-label="แสดงรหัสผ่าน" aria-pressed="false">แสดง</button></div><p class="hint" id="hint">คำใบ้: รหัสคอมคีย์คะแนน</p><label class="remember"><input type="checkbox" name="remember" value="1" ${remember?'checked':''}>จดจำการเข้าสู่ระบบบนเครื่องนี้</label><button class="primary" id="submit">เข้าสู่ระบบ</button></form><p class="foot">จดจำได้นาน 30 วัน · ไม่ต้องกรอกใหม่เมื่อรีเฟรช</p><p class="foot">บันทึกผลการเข้าสู่ระบบ เวลา และประเภทอุปกรณ์เพื่อความปลอดภัย</p>`}
 </section></main><script>const pin=document.getElementById('pin'),reveal=document.getElementById('reveal');if(pin&&reveal){reveal.addEventListener('click',()=>{const show=pin.type==='password';pin.type=show?'text':'password';reveal.textContent=show?'ซ่อน':'แสดง';reveal.setAttribute('aria-pressed',String(show));reveal.setAttribute('aria-label',show?'ซ่อนรหัสผ่าน':'แสดงรหัสผ่าน');pin.focus()});document.getElementById('login-form').addEventListener('submit',()=>{const b=document.getElementById('submit');b.disabled=true;b.textContent='กำลังตรวจสอบ…'});window.addEventListener('pageshow',()=>{const b=document.getElementById('submit');b.disabled=false;b.textContent='เข้าสู่ระบบ'})}</script></body></html>`;
- return new Response(html,{status,headers});
+ return new Response(status===503?html.replace('</section>','<p class="foot"><a href="/auth/legacy">ใช้การเข้าสู่ระบบเดิม</a></p></section>'):html,{status,headers});
 }
 export function loginScreen(request){
  const u=new URL(request.url);
  return page({next:safeNext(u.pathname+u.search,u.origin)});
 }
-export async function handleAccess(request,env,readBody){
+export async function handleAccess(request,env,readBody,fetcher=fetch){
  const url=new URL(request.url);
  if(url.pathname==='/auth/logout'&&request.method==='GET')return page({logout:true});
  if(url.pathname!=='/auth/login'&&url.pathname!=='/auth/logout')return new Response('Not found',{status:404,headers:{'Cache-Control':'no-store'}});
@@ -83,7 +84,14 @@ export async function handleAccess(request,env,readBody){
  try{if(!(await env.WU_LOGIN_LIMITER.limit({key})).success)return page({next,remember,status:429,message:'ลองรหัสหลายครั้งเกินไป กรุณาลองใหม่อีกครั้งภายหลัง'})}
  catch{return page({next,remember,status:503,message:'ระบบตรวจสอบรหัสยังไม่พร้อม กรุณาลองใหม่'})}
  const pin=form.get('pin')||'';
- const [a,b]=await Promise.all([crypto.subtle.digest('SHA-256',enc.encode(pin)),crypto.subtle.digest('SHA-256',enc.encode(env.WU_EDGE_PIN))]);
- if(!equal(hex(new Uint8Array(a)),hex(new Uint8Array(b))))return page({next,remember,status:401,message:'รหัสผ่านไม่ถูกต้อง กรุณาลองใหม่'});
+ let valid;
+ if(env.WU_EDGE_AUTH_MODE==='db_pin'){
+  try{valid=await verifyDatabase(request,env,pin,fetcher)}
+  catch(e){const code=/^(?:db_http_[0-9]{3}_[a-z_]{1,40}|db_sign|db_timeout|db_network)$/.test(e?.message)?e.message:'db_transport';return page({next,remember,status:503,message:'ระบบตรวจสอบรหัสยังไม่พร้อม กรุณาลองใหม่ ('+code+')'})}
+ }else{
+  const [a,b]=await Promise.all([crypto.subtle.digest('SHA-256',enc.encode(pin)),crypto.subtle.digest('SHA-256',enc.encode(env.WU_EDGE_PIN))]);
+  valid=equal(hex(new Uint8Array(a)),hex(new Uint8Array(b)));
+ }
+ if(!valid)return page({next,remember,status:401,message:'รหัสผ่านไม่ถูกต้อง กรุณาลองใหม่'});
  return new Response(null,{status:303,headers:{Location:next,'Set-Cookie':await sessionCookie(env,remember),'Cache-Control':'no-store'}});
 }

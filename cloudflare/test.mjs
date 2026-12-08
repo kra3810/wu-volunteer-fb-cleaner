@@ -273,3 +273,48 @@ test('migration retains Basic gate until PIN is configured, rejects malformed PI
  assert.equal(active.status,200);assert.match(await active.text(),/รหัสคอมคีย์คะแนน/);
  assert.equal((await handle(new Request(site+'/'),{...pending,WU_EDGE_PIN:''})).status,503);
 });
+
+import {publicVerificationKey,verifyDatabase} from './db-access.mjs';
+const dbEnv={...env,WU_EDGE_AUTH_MODE:'db_pin',WU_AI_EDGE_SECRET:'b'.repeat(40),WU_LOGIN_LIMITER:pinEnv.WU_LOGIN_LIMITER};
+test('database gate signs request and retains private signing material',async()=>{
+ const key=await publicVerificationKey(dbEnv);
+ assert.deepEqual(Object.keys(key).sort(),['crv','kty','x']);
+ const pub=await crypto.subtle.importKey('jwk',key,{name:'Ed25519'},false,['verify']);
+ const fetcher=async(url,options)=>{
+  assert.match(url,/website-access-verify$/);
+  const sig=options.headers['X-WU-Access-Signature'];
+  const bytes=Uint8Array.from(atob(sig.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+  assert.equal(await crypto.subtle.verify('Ed25519',pub,bytes,new TextEncoder().encode('WU Score access RPC v1\n'+options.body)),true);
+  const body=JSON.parse(options.body);
+  assert.equal(body.pin,'87654321');assert.equal(body.device,'unknown');assert.ok(body.nonce);
+  return Response.json({valid:true});
+ };
+ const r=await handle(loginRequest(),dbEnv,undefined,fetcher);
+ assert.equal(r.status,303);
+ const cookie=r.headers.get('Set-Cookie').split(';')[0];
+ assert.equal(await sessionAuthorized(new Request(site,{headers:{Cookie:cookie}}),dbEnv),true);
+ assert.equal(await sessionAuthorized(new Request(site,{headers:{Cookie:cookie}}),{...dbEnv,WU_SESSION_EPOCH:'2'}),false);
+ const fail=await handle(loginRequest(),dbEnv,undefined,async()=>Response.json({valid:false}));
+ assert.equal(fail.status,401);assert.equal(fail.headers.get('Set-Cookie'),null);
+ const unavailable=await handle(loginRequest(),dbEnv,undefined,async()=>new Response('bad',{status:503}));
+ assert.equal(unavailable.status,503);
+ const disabled=await handle(new Request(site+'/auth/verification-key'),dbEnv);
+ assert.equal(disabled.status,404);
+});
+test('arbitrary invalid input is not sent to database',async()=>{
+ const valid=await verifyDatabase(new Request(site),dbEnv,'not a pin',async(url,options)=>{
+  assert.equal(JSON.parse(options.body).pin,null);
+  return Response.json({valid:false});
+ });
+ assert.equal(valid,false);
+});
+
+test('legacy fallback never grants unauthenticated access and accepts only prior strong Basic credentials',async()=>{
+ const unauth=await handle(new Request(site+'/auth/legacy'),dbEnv);
+ assert.equal(unauth.status,401);assert.equal(unauth.headers.get('Set-Cookie'),null);
+ const wrong=await handle(new Request(site+'/auth/legacy',{headers:{Authorization:'Basic '+btoa('wu-ai:wrong')}}),dbEnv);
+ assert.equal(wrong.status,401);
+ const old=await handle(new Request(site+'/auth/legacy',{headers:{Authorization:'Basic '+btoa('wu-ai:'+env.WU_EDGE_ACCESS_PASSWORD)}}),dbEnv);
+ assert.equal(old.status,303);assert.doesNotMatch(old.headers.get('Set-Cookie'),/Max-Age/);
+ assert.equal(await sessionAuthorized(new Request(site,{headers:{Cookie:old.headers.get('Set-Cookie').split(';')[0]}}),dbEnv),true);
+});

@@ -1,9 +1,9 @@
-import { pinConfigured, sessionAuthorized, loginScreen, handleAccess } from "./access-ui.mjs";
+import { pinConfigured, sessionAuthorized, loginScreen, handleAccess, sessionCookie } from "./access-ui.mjs";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 const jwksCache=new Map();
 function json(value,status=200){return Response.json(value,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}})}
 // Keep the existing Basic gate until the new secret is configured.
-function authMode(env){return env.WU_EDGE_AUTH_MODE==="pin_pending"?(env.WU_EDGE_PIN===undefined?"basic":"pin"):env.WU_EDGE_AUTH_MODE}
+function authMode(env){if(env.WU_EDGE_AUTH_MODE==="db_pin")return "pin";return env.WU_EDGE_AUTH_MODE==="pin_pending"?(env.WU_EDGE_PIN===undefined?"basic":"pin"):env.WU_EDGE_AUTH_MODE}
 function accessConfigured(env){if(authMode(env)==="pin")return pinConfigured(env);if(authMode(env)==="basic")return typeof env.WU_EDGE_ACCESS_PASSWORD==="string"&&env.WU_EDGE_ACCESS_PASSWORD.length>=24;return /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(env.CF_ACCESS_TEAM_DOMAIN||"")&&!!env.CF_ACCESS_AUDIENCE}
 async function basicAuthorized(request,env){
  if(!accessConfigured(env))return false;
@@ -81,7 +81,13 @@ export async function handle(request,env,verify=authorized,fetcher=(...args)=>fe
  const url=new URL(request.url);
  if((url.pathname==='/api'||url.pathname.startsWith('/api/'))&&!runtimePaths.has(url.pathname))return json({detail:"Legacy AI API disabled"},410);
  if(!accessConfigured(env))return new Response("WU Score: setup required",{status:503,headers:{"Cache-Control":"no-store"}});
- if(authMode(env)==="pin"&&url.pathname.startsWith("/auth/"))return handleAccess(request,env,boundedBody);
+ // Preserve existing authenticated access during a database outage.
+ if(env.WU_EDGE_AUTH_MODE==="db_pin"&&url.pathname==="/auth/legacy"){
+  if(request.method!=="GET")return json({detail:"Method not allowed"},405);
+  if(!await basicAuthorized(request,env))return challenge();
+  return new Response(null,{status:303,headers:{Location:"/","Set-Cookie":await sessionCookie(env,false),"Cache-Control":"no-store"}});
+ }
+ if(authMode(env)==="pin"&&url.pathname.startsWith("/auth/"))return handleAccess(request,env,boundedBody,fetcher);
  if(!await verify(request,env)){
   if(authMode(env)!=="pin")return challenge();
   if(runtimePaths.has(url.pathname)){
